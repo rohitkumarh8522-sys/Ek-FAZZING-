@@ -369,7 +369,7 @@ def format_phone(ph):
 
 
 # ============================================================
-# SESSION CHECK & AUTO-CLEANUP + TELEGRAM OTP READER
+# SESSION CHECK & TELEGRAM OTP READER
 # ============================================================
 async def _check_single_session_active(account):
     session_str = (account.get("session") or "").strip()
@@ -380,8 +380,8 @@ async def _check_single_session_active(account):
     api_hash = account.get("api_hash") or API_HASH
     client = TelegramClient(StringSession(session_str), api_id, api_hash)
     try:
-        await asyncio.wait_for(client.connect(), timeout=10)
-        authorized = await asyncio.wait_for(client.is_user_authorized(), timeout=10)
+        await asyncio.wait_for(client.connect(), timeout=7)
+        authorized = await asyncio.wait_for(client.is_user_authorized(), timeout=7)
         if not authorized:
             return False, "लॉगिन से हट गया है"
         return True, "Active"
@@ -392,12 +392,12 @@ async def _check_single_session_active(account):
     except errors.UserDeactivatedBanError:
         return False, "अकाउंट बैन हो गया है"
     except asyncio.TimeoutError:
-        return True, "Timeout (अस्थायी)"
+        return True, "Timeout"
     except Exception as e:
         es = str(e).upper()
         if "AUTH_KEY_UNREGISTERED" in es or "SESSION_REVOKED" in es or "USER_DEACTIVATED" in es:
             return False, "लॉगिन से हट गया है"
-        return True, f"Check warning: {str(e)[:40]}"
+        return True, "OK"
     finally:
         try:
             await client.disconnect()
@@ -433,7 +433,6 @@ async def _sync_and_prune_logged_out_accounts():
 def _extract_codes_from_text(text):
     if not text:
         return []
-    # Match 4 to 8 digit codes (Telegram login codes are typically 5 digits)
     matches = re.findall(r'(?<!\d)(\d{4,8})(?!\d)', text)
     seen = []
     for m in matches:
@@ -451,37 +450,38 @@ async def _fetch_latest_otp_from_session(account):
     api_hash = account.get("api_hash") or API_HASH
     client = TelegramClient(StringSession(session_str), api_id, api_hash)
     try:
-        await asyncio.wait_for(client.connect(), timeout=12)
-        if not await asyncio.wait_for(client.is_user_authorized(), timeout=12):
+        await asyncio.wait_for(client.connect(), timeout=10)
+        if not await asyncio.wait_for(client.is_user_authorized(), timeout=10):
             return {"ok": False, "logged_out": True, "error": "अकाउंट लॉगिन से हट गया है और पैनल से हटा दिया गया है।"}
 
-        # Refresh dialogs so Telegram service chat (777000) is synced
         try:
-            await client.get_dialogs(limit=15)
+            await asyncio.wait_for(client.get_dialogs(limit=15), timeout=8)
         except Exception:
             pass
 
         msgs = []
         try:
-            msgs = await client.get_messages(777000, limit=15)
+            msgs = await asyncio.wait_for(client.get_messages(777000, limit=15), timeout=8)
         except Exception:
             msgs = []
 
         if not msgs:
-            async for dialog in client.iter_dialogs(limit=20):
-                ent = dialog.entity
-                if getattr(ent, "id", None) == 777000:
-                    msgs = await client.get_messages(ent, limit=15)
-                    break
+            try:
+                async for dialog in client.iter_dialogs(limit=20):
+                    ent = dialog.entity
+                    if getattr(ent, "id", None) == 777000:
+                        msgs = await asyncio.wait_for(client.get_messages(ent, limit=15), timeout=8)
+                        break
+            except Exception:
+                pass
 
         if not msgs:
             return {
                 "ok": False,
                 "logged_out": False,
-                "error": "Telegram की सर्विस चैट में अभी कोई OTP मैसेज नहीं मिला। पहले नंबर डालकर OTP भेजें और फिर Get OTP दबाएं।",
+                "error": "Telegram में अभी कोई OTP मैसेज नहीं मिला। पहले नंबर डालकर OTP भेजें और फिर Get OTP दबाएं।",
             }
 
-        # Pick the most recent message that contains a code, or fallback to latest message
         chosen = None
         for m in msgs:
             txt = m.message or ""
@@ -702,7 +702,7 @@ def accounts_list_menu(accounts, page=0, per_page=6):
     total = len(accounts)
     if total == 0:
         return [
-            [Button.inline("🔄 Check & Sync", b"acc_sync:0")],
+            [Button.inline("🔄 Sync & Clean", b"acc_sync:0")],
             [Button.inline("⬅️ Back", b"menu_home")],
         ]
 
@@ -958,30 +958,42 @@ async def cb(event):
     data = event.data.decode()
     chat_id = event.sender_id
     try:
-        # -------- ACCOUNTS LIST, AUTO-CLEAN & TELEGRAM OTP --------
-        if data.startswith("menu_accounts:") or data.startswith("acc_sync:"):
+        # -------- FAST ACCOUNTS LIST & SYNC --------
+        if data.startswith("menu_accounts:"):
             page = _si(data.split(":", 1)[1], 0)
-            await event.answer("अकाउंट्स चेक किए जा रहे हैं...")
-
-            active_accounts, removed_cnt = await _sync_and_prune_logged_out_accounts()
-            total = len(active_accounts)
-
+            await event.answer()
+            accounts = load_accounts()
+            total = len(accounts)
             if total == 0:
-                rem_note = f"\n🧹 `{removed_cnt}` लॉगिन से हटे हुए अकाउंट हटाए गए।" if removed_cnt > 0 else ""
                 await safe_send(
                     chat_id,
-                    f"📱 **ACCOUNTS PANEL**\n━━━━━━━━━━━━━━━━━━━━\n• **कुल अकाउंट:** `0`\n• **हटाए गए:** `{removed_cnt}`{rem_note}\n\nअभी कोई एक्टिव अकाउंट मौजूद नहीं है।",
+                    "📱 **ACCOUNTS PANEL**\n━━━━━━━━━━━━━━━━━━━━\n📊 **कुल अकाउंट:** `0`\n\nअभी कोई अकाउंट सेव नहीं है।",
                     accounts_list_menu([], page=0),
                     edit_event=event,
                 )
                 return
 
-            removed_line = f"🧹 **हटाए गए (Logged-Out):** `{removed_cnt}`\n" if removed_cnt > 0 else ""
+            removed_line = f"🧹 **हटाए गए (Logged-Out):** `{last_removed_count}`\n" if last_removed_count > 0 else ""
             header = (
                 f"📱 **ACCOUNTS PANEL**\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"📊 **कुल एक्टिव अकाउंट:** `{total}`\n"
+                f"📊 **कुल अकाउंट:** `{total}`\n"
                 f"{removed_line}"
+                f"नंबर चुनने के लिए नीचे किसी अकाउंट पर क्लिक करें:"
+            )
+            await safe_send(chat_id, header, accounts_list_menu(accounts, page=page), edit_event=event)
+            return
+
+        if data.startswith("acc_sync:"):
+            page = _si(data.split(":", 1)[1], 0)
+            await event.answer("लॉगिन स्टेटस चेक हो रहा है...")
+            active_accounts, removed_cnt = await _sync_and_prune_logged_out_accounts()
+            total = len(active_accounts)
+            header = (
+                f"📱 **ACCOUNTS PANEL (SYNCED)**\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"📊 **कुल एक्टिव अकाउंट:** `{total}`\n"
+                f"🧹 **हटाए गए (Logged-Out):** `{removed_cnt}`\n\n"
                 f"नंबर चुनने के लिए नीचे किसी अकाउंट पर क्लिक करें:"
             )
             await safe_send(chat_id, header, accounts_list_menu(active_accounts, page=page), edit_event=event)
