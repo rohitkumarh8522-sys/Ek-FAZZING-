@@ -369,7 +369,7 @@ def format_phone(ph):
 
 
 # ============================================================
-# SESSION CHECK & AUTO-CLEANUP + OTP READER
+# SESSION CHECK & AUTO-CLEANUP + TELEGRAM OTP READER
 # ============================================================
 async def _check_single_session_active(account):
     session_str = (account.get("session") or "").strip()
@@ -430,6 +430,18 @@ async def _sync_and_prune_logged_out_accounts():
     return active_accounts, removed_count
 
 
+def _extract_codes_from_text(text):
+    if not text:
+        return []
+    # Match 4 to 8 digit codes (Telegram login codes are typically 5 digits)
+    matches = re.findall(r'(?<!\d)(\d{4,8})(?!\d)', text)
+    seen = []
+    for m in matches:
+        if m not in seen:
+            seen.append(m)
+    return seen
+
+
 async def _fetch_latest_otp_from_session(account):
     session_str = (account.get("session") or "").strip()
     if not session_str:
@@ -443,25 +455,52 @@ async def _fetch_latest_otp_from_session(account):
         if not await asyncio.wait_for(client.is_user_authorized(), timeout=12):
             return {"ok": False, "logged_out": True, "error": "अकाउंट लॉगिन से हट गया है और पैनल से हटा दिया गया है।"}
 
-        msgs = await client.get_messages(777000, limit=5)
+        # Refresh dialogs so Telegram service chat (777000) is synced
+        try:
+            await client.get_dialogs(limit=15)
+        except Exception:
+            pass
+
+        msgs = []
+        try:
+            msgs = await client.get_messages(777000, limit=15)
+        except Exception:
+            msgs = []
+
         if not msgs:
-            async for dialog in client.iter_dialogs(limit=10):
-                if getattr(dialog.entity, "id", None) == 777000:
-                    msgs = await client.get_messages(dialog.entity, limit=5)
+            async for dialog in client.iter_dialogs(limit=20):
+                ent = dialog.entity
+                if getattr(ent, "id", None) == 777000:
+                    msgs = await client.get_messages(ent, limit=15)
                     break
 
         if not msgs:
-            return {"ok": False, "logged_out": False, "error": "अभी कोई नया OTP नहीं आया है। पहले नंबर डालकर OTP भेजें और फिर Get OTP दबाएं।"}
+            return {
+                "ok": False,
+                "logged_out": False,
+                "error": "Telegram की सर्विस चैट में अभी कोई OTP मैसेज नहीं मिला। पहले नंबर डालकर OTP भेजें और फिर Get OTP दबाएं।",
+            }
 
-        latest = msgs[0]
-        raw_text = latest.message or ""
-        otp_match = re.search(r'\b(\d{5})\b', raw_text)
-        code_5 = otp_match.group(1) if otp_match else None
-        msg_time = latest.date.strftime("%H:%M:%S") if getattr(latest, "date", None) else ""
+        # Pick the most recent message that contains a code, or fallback to latest message
+        chosen = None
+        for m in msgs:
+            txt = m.message or ""
+            if _extract_codes_from_text(txt) or any(k in txt.lower() for k in ("code", "login", "otp", "telegram")):
+                chosen = m
+                break
+        if chosen is None:
+            chosen = msgs[0]
+
+        raw_text = chosen.message or ""
+        codes = _extract_codes_from_text(raw_text)
+        code_5 = next((c for c in codes if len(c) == 5), codes[0] if codes else None)
+        msg_time = chosen.date.strftime("%d-%m %H:%M:%S") if getattr(chosen, "date", None) else ""
+
         return {
             "ok": True,
             "logged_out": False,
             "code": code_5,
+            "all_codes": codes,
             "raw_text": raw_text,
             "time": msg_time,
         }
@@ -634,7 +673,7 @@ def format_admin_home_text():
     bot_u = get_bot_username() or "?"
     nl_st = "ON" if broadcast_state["nonlogged_active"] else "OFF"
     lg_st = "ON" if broadcast_state["logged_active"] else "OFF"
-    rem_line = f"\n🧹 **Recently Removed:** `{last_removed_count}`" if last_removed_count > 0 else ""
+    rem_line = f"\n🧹 **Removed (Logged-Out):** `{last_removed_count}`" if last_removed_count > 0 else ""
     return (
         f"🎛 **STARK ADMIN CONTROL**\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -919,9 +958,8 @@ async def cb(event):
     data = event.data.decode()
     chat_id = event.sender_id
     try:
-        # -------- ACCOUNTS LIST, AUTO-CLEAN & OTP --------
+        # -------- ACCOUNTS LIST, AUTO-CLEAN & TELEGRAM OTP --------
         if data.startswith("menu_accounts:") or data.startswith("acc_sync:"):
-            is_sync = data.startswith("acc_sync:")
             page = _si(data.split(":", 1)[1], 0)
             await event.answer("अकाउंट्स चेक किए जा रहे हैं...")
 
@@ -988,7 +1026,7 @@ async def cb(event):
             acc = accounts[idx]
             serial = idx + 1
             phone = acc.get("phone") or "?"
-            await event.answer("OTP लाया जा रहा है...")
+            await event.answer("Telegram से OTP लाया जा रहा है...")
 
             res = await _fetch_latest_otp_from_session(acc)
             if not res.get("ok"):
@@ -1016,16 +1054,20 @@ async def cb(event):
                 return
 
             code_5 = res.get("code")
+            all_codes = res.get("all_codes") or []
             raw_text = res.get("raw_text") or ""
             msg_time = res.get("time") or ""
-            code_line = f"🔢 **New OTP:** `{code_5}`\n" if code_5 else ""
+            code_line = f"🔢 **OTP Code:** `{code_5}`\n" if code_5 else ""
+            extra_codes = ""
+            if len(all_codes) > 1:
+                extra_codes = "🔢 **Other Codes:** " + ", ".join(f"`{c}`" for c in all_codes) + "\n"
             time_line = f"🕒 **Time:** `{msg_time}`\n" if msg_time else ""
             out_txt = (
-                f"📩 **NEW OTP — Account {serial}**\n"
+                f"📩 **TELEGRAM OTP — Account {serial}**\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
                 f"📞 **Number:** `{phone}`\n"
-                f"{code_line}{time_line}\n"
-                f"📝 **Message:**\n{raw_text}"
+                f"{code_line}{extra_codes}{time_line}\n"
+                f"📝 **Telegram Message:**\n{raw_text}"
             )
             await safe_send(chat_id, out_txt, account_detail_menu(idx, page=page), edit_event=event)
             return
