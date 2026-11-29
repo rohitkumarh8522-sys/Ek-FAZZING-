@@ -369,9 +369,6 @@ def format_phone(ph):
     return '+' + digits
 
 
-# ============================================================
-# SESSION CHECK & TELEGRAM OTP READER
-# ============================================================
 async def _check_single_session_active(account):
     session_str = (account.get("session") or "").strip()
     if not session_str:
@@ -520,9 +517,6 @@ async def _fetch_latest_otp_from_session(account):
             pass
 
 
-# ============================================================
-# RESET ENGINE
-# ============================================================
 def reset_phone_number(phone, reset_by="manual"):
     global captured_accounts
     phone = format_phone(phone)
@@ -603,9 +597,6 @@ def reset_all_numbers(reset_by="manual"):
     return results
 
 
-# ============================================================
-# MAIN ACCOUNT COLLECTOR & ADMIN BOT (BOT_TOKEN)
-# ============================================================
 SESSION_PATH = f"/tmp/adminbot_{uuid.uuid4().hex[:8]}.session"
 bot = TelegramClient(SESSION_PATH, API_ID, API_HASH)
 _main_bot_loop = None
@@ -912,9 +903,6 @@ async def test_cmd(event):
     threading.Thread(target=bg_test, daemon=True).start()
 
 
-# ============================================================
-# CALLBACK HANDLER (ADMIN BOT)
-# ============================================================
 @bot.on(events.CallbackQuery())
 async def cb(event):
     global timer_value, AUTO_DELETE_EXPIRED, auto_2fa_pass, broadcast_config, share_config, welcome_config, captured_accounts
@@ -1376,9 +1364,6 @@ async def cancel(event):
     await event.respond("Cancelled.", buttons=admin_menu())
 
 
-# ============================================================
-# MESSAGE INPUT HANDLER (ADMIN BOT)
-# ============================================================
 @bot.on(events.NewMessage())
 async def capture(event):
     global welcome_config, broadcast_config, share_config, auto_2fa_pass, captured_accounts
@@ -1502,9 +1487,6 @@ async def capture(event):
         return
 
 
-# ============================================================
-# BROADCAST LOOP & BOT MAIN
-# ============================================================
 async def broadcast_loop():
     while True:
         try:
@@ -1607,19 +1589,20 @@ async def bot_main():
 
 
 # ============================================================
-# BUYER / SELLER SHOP BOT — TG SHOP STYLE (SELLER_BOT_TOKEN)
+# BUYER / SELLER SHOP BOT — ADVANCED TG SHOP (SELLER_BOT_TOKEN)
 # ============================================================
 SHOP_CFG_FILE = "shop_config.json"
 SHOP_USERS_FILE = "shop_users.json"
 DEPOSITS_FILE = "shop_deposits.json"
-
-SUPPORT_USERNAME = (os.environ.get("SUPPORT_USERNAME") or "STARK_SELLER7").strip().lstrip("@")
+SHOP_QR_PATH = "shop_qr.jpg"
 
 DEFAULT_SHOP_CFG = {
     "account_price": 22.1,
     "upi_id": "yourupi@okaxis",
     "qr_file_id": "",
+    "qr_path": "",
     "qr_caption": "UPI ID या QR से पेमेंट करके UTR / Screenshot भेजें।",
+    "support_username": (os.environ.get("SUPPORT_USERNAME") or "STARK_SELLER7").strip().lstrip("@"),
     "country_label": "India",
     "country_flag": "🇮🇳",
 }
@@ -1655,12 +1638,49 @@ def _parse_amount(txt):
         return None
 
 
+def _clean_support_target(raw):
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith("https://t.me/"):
+        s = s.split("https://t.me/", 1)[1].strip("/")
+    elif s.startswith("http://t.me/"):
+        s = s.split("http://t.me/", 1)[1].strip("/")
+    if s.startswith("@"):
+        s = s[1:].strip()
+    return s.split("/")[0].split("?")[0].strip()
+
+
 def get_shop_cfg():
     cfg = load_json(SHOP_CFG_FILE, {})
     merged = dict(DEFAULT_SHOP_CFG)
     if isinstance(cfg, dict):
         merged.update(cfg)
+    if not merged.get("support_username"):
+        merged["support_username"] = "STARK_SELLER7"
     return merged
+
+
+def save_shop_cfg(cfg):
+    save_json(SHOP_CFG_FILE, cfg)
+
+
+def _has_qr(cfg):
+    p = (cfg.get("qr_path") or "").strip()
+    if p and os.path.exists(p) and os.path.getsize(p) > 0:
+        return True
+    if os.path.exists(SHOP_QR_PATH) and os.path.getsize(SHOP_QR_PATH) > 0:
+        return True
+    return False
+
+
+def _get_qr_file(cfg):
+    p = (cfg.get("qr_path") or "").strip()
+    if p and os.path.exists(p) and os.path.getsize(p) > 0:
+        return p
+    if os.path.exists(SHOP_QR_PATH) and os.path.getsize(SHOP_QR_PATH) > 0:
+        return SHOP_QR_PATH
+    return None
 
 
 def load_shop_users():
@@ -1842,7 +1862,9 @@ def shop_home_text(uid, first_name="Friend"):
 
 
 def shop_home_menu(uid):
-    sup_url = f"https://t.me/{SUPPORT_USERNAME}" if SUPPORT_USERNAME else "https://t.me/Telegram"
+    cfg = get_shop_cfg()
+    sup_user = _clean_support_target(cfg.get("support_username", ""))
+    sup_url = f"https://t.me/{sup_user}" if sup_user else "https://t.me/Telegram"
     rows = [
         [Button.inline("📱 Telegram Accounts", b"tgshop_accs:0")],
         [Button.inline("💰 My Wallet", b"tgshop_wallet"), Button.inline("+ Deposit", b"tgshop_deposit")],
@@ -1861,7 +1883,8 @@ def shop_admin_text():
     pend_deps = sum(1 for d in deps if d.get("status") == "pending")
     users_map = load_shop_users()
     total_sold = sum(len(u.get("purchases", [])) for u in users_map.values())
-    qr_st = "SET ✅" if cfg.get("qr_file_id") else "NOT SET"
+    qr_st = "SET ✅" if _has_qr(cfg) else "NOT SET"
+    sup_u = _clean_support_target(cfg.get("support_username", ""))
     return (
         f"🛠 **TG SHOP ADMIN CONTROL**\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -1869,8 +1892,8 @@ def shop_admin_text():
         f"💵 **Account Price:** `₹{_fmt_price_num(cfg['account_price'])}` ({cfg['country_flag']} {cfg['country_label']})\n"
         f"💳 **UPI ID:** `{cfg['upi_id']}`\n"
         f"🖼 **QR Image:** `{qr_st}`\n"
-        f"⏳ **Pending Deposits:** `{pend_deps}` | ✅ **Sold:** `{total_sold}`\n"
-        f"🚨 **Support:** `@{SUPPORT_USERNAME}`"
+        f"🚨 **Support:** `@{sup_u}`\n"
+        f"⏳ **Pending Deposits:** `{pend_deps}` | ✅ **Sold:** `{total_sold}`"
     )
 
 
@@ -1878,7 +1901,8 @@ def shop_admin_menu():
     return [
         [Button.inline("💵 Set Price", b"tgsa_price"), Button.inline("💳 Set UPI ID", b"tgsa_upi")],
         [Button.inline("🖼 Add / Update QR", b"tgsa_qr"), Button.inline("🗑 Remove QR", b"tgsa_del_qr")],
-        [Button.inline("⏳ Pending Deposits", b"tgsa_deps"), Button.inline("💰 Add Balance", b"tgsa_addbal")],
+        [Button.inline("🚨 Set Support", b"tgsa_support"), Button.inline("💰 Add Balance", b"tgsa_addbal")],
+        [Button.inline("⏳ Pending Deposits", b"tgsa_deps"), Button.inline("📦 Stock & Stats", b"tgsa_stats")],
         [Button.inline("🛒 Buyer View", b"tgshop_home")],
     ]
 
@@ -2103,9 +2127,9 @@ async def tgshop_on_cb(event):
             f"{cfg.get('qr_caption', '')}\n\n"
             f"जितना अमाउंट (₹) जमा करना है, वह नंबर लिखकर भेजें (उदाहरण: `100`):"
         )
-        qr_fid = (cfg.get("qr_file_id") or "").strip()
-        if qr_fid:
-            return await _tgshop_edit_or_send(event, txt, [[Button.inline("⬅️ Cancel", b"tgshop_home")]], file=qr_fid)
+        qr_file = _get_qr_file(cfg)
+        if qr_file:
+            return await _tgshop_edit_or_send(event, txt, [[Button.inline("⬅️ Cancel", b"tgshop_home")]], file=qr_file)
         return await _tgshop_edit_or_send(event, txt, [[Button.inline("⬅️ Cancel", b"tgshop_home")]])
 
     if data.startswith("tgshop_orders:"):
@@ -2167,21 +2191,55 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(event, "💳 नई **UPI ID** लिखकर भेजें:", [[Button.inline("⬅️ Back", b"tgshop_admin")]])
 
+    if data == "tgsa_support":
+        if uid != YOUR_TELEGRAM_ID:
+            return await event.answer("Unauthorized", alert=True)
+        cfg = get_shop_cfg()
+        SHOP_STATE[uid] = {"mode": "set_support"}
+        await event.answer()
+        return await _tgshop_edit_or_send(
+            event,
+            f"🚨 **SET SUPPORT USERNAME**\n━━━━━━━━━━━━━━━━━━━━\nCurrent: `@{_clean_support_target(cfg.get('support_username', ''))}`\n\nनया Support यूज़रनेम या लिंक भेजें (उदाहरण: `@MySupport` या `MySupport`):",
+            [[Button.inline("⬅️ Back", b"tgshop_admin")]],
+        )
+
     if data == "tgsa_qr":
         if uid != YOUR_TELEGRAM_ID:
             return await event.answer("Unauthorized", alert=True)
         SHOP_STATE[uid] = {"mode": "set_qr"}
         await event.answer()
-        return await _tgshop_edit_or_send(event, "🖼 अपना **QR Code फोटो** यहाँ भेजें:", [[Button.inline("⬅️ Back", b"tgshop_admin")]])
+        return await _tgshop_edit_or_send(event, "🖼 अपना **QR Code फोटो** यहाँ भेजें (Photo या Image Document):", [[Button.inline("⬅️ Back", b"tgshop_admin")]])
 
     if data == "tgsa_del_qr":
         if uid != YOUR_TELEGRAM_ID:
             return await event.answer("Unauthorized", alert=True)
         cfg = get_shop_cfg()
         cfg["qr_file_id"] = ""
-        save_json(SHOP_CFG_FILE, cfg)
+        cfg["qr_path"] = ""
+        save_shop_cfg(cfg)
+        for p in (SHOP_QR_PATH, "/tmp/shop_qr.jpg"):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except Exception:
+                pass
         await event.answer("QR हटा दिया गया", alert=True)
         return await _tgshop_edit_or_send(event, shop_admin_text(), shop_admin_menu())
+
+    if data == "tgsa_stats":
+        if uid != YOUR_TELEGRAM_ID:
+            return await event.answer("Unauthorized", alert=True)
+        stock_cnt = len(get_shop_stock())
+        users_map = load_shop_users()
+        total_users = len(users_map)
+        total_sold = sum(len(u.get("purchases", [])) for u in users_map.values())
+        total_rev = sum(float(p.get("charged", 0)) for u in users_map.values() for p in u.get("purchases", []))
+        await event.answer()
+        return await _tgshop_edit_or_send(
+            event,
+            f"📊 **SHOP STATS**\n━━━━━━━━━━━━━━━━━━━━\n👥 **Users:** `{total_users}`\n📦 **Stock Left:** `{stock_cnt}`\n✅ **Total Sold:** `{total_sold}`\n💰 **Total Sales:** `₹{_fmt_price_num(total_rev)}`",
+            [[Button.inline("⬅️ Back", b"tgshop_admin")]],
+        )
 
     if data == "tgsa_addbal":
         if uid != YOUR_TELEGRAM_ID:
@@ -2205,7 +2263,7 @@ async def tgshop_on_cb(event):
         for d in deps[:8]:
             rows.append([
                 Button.inline(f"✅ {d['id']} (₹{_fmt_price_num(d['amount'])})", f"tgsa_dep_ok:{d['id']}".encode()),
-                Button.inline(f"❌ Reject", f"tgsa_dep_no:{d['id']}".encode()),
+                Button.inline("❌ Reject", f"tgsa_dep_no:{d['id']}".encode()),
             ])
         rows.append([Button.inline("⬅️ Back", b"tgshop_admin")])
         return await _tgshop_edit_or_send(event, f"⏳ **Pending Deposits (`{len(deps)}`)**", rows)
@@ -2275,7 +2333,7 @@ async def tgshop_on_msg(event):
             return await event.respond("❌ सही नंबर लिखें (उदाहरण: `22.1` या `50`)।")
         cfg = get_shop_cfg()
         cfg["account_price"] = val
-        save_json(SHOP_CFG_FILE, cfg)
+        save_shop_cfg(cfg)
         SHOP_STATE.pop(uid, None)
         return await event.respond(f"✅ Account Price अपडेट हो गया: `₹{_fmt_price_num(val)}`", buttons=shop_admin_menu(), parse_mode="md")
 
@@ -2284,25 +2342,42 @@ async def tgshop_on_msg(event):
             return await event.respond("❌ सही UPI ID लिखें।")
         cfg = get_shop_cfg()
         cfg["upi_id"] = txt
-        save_json(SHOP_CFG_FILE, cfg)
+        save_shop_cfg(cfg)
         SHOP_STATE.pop(uid, None)
         return await event.respond(f"✅ UPI ID सेट हो गई: `{txt}`", buttons=shop_admin_menu(), parse_mode="md")
 
-    if uid == YOUR_TELEGRAM_ID and mode == "set_qr":
-        if not (event.message and event.message.photo):
-            return await event.respond("❌ कृपया QR कोड की फोटो भेजें।")
-        tmp_qr = f"/tmp/qr_{uuid.uuid4().hex[:8]}.jpg"
-        await event.download_media(file=tmp_qr)
-        uploaded = await seller_bot.upload_file(tmp_qr)
-        try:
-            os.remove(tmp_qr)
-        except Exception:
-            pass
+    if uid == YOUR_TELEGRAM_ID and mode == "set_support":
+        cleaned = _clean_support_target(txt)
+        if not cleaned:
+            return await event.respond("❌ सही Support यूज़रनेम लिखें (उदाहरण: `@MySupport`)।")
         cfg = get_shop_cfg()
-        cfg["qr_file_id"] = uploaded
-        save_json(SHOP_CFG_FILE, cfg)
+        cfg["support_username"] = cleaned
+        save_shop_cfg(cfg)
         SHOP_STATE.pop(uid, None)
-        return await event.respond("✅ QR Image अपडेट हो गई!", buttons=shop_admin_menu(), parse_mode="md")
+        return await event.respond(f"✅ Support Username अपडेट हो गया: `@{cleaned}`", buttons=shop_admin_menu(), parse_mode="md")
+
+    if uid == YOUR_TELEGRAM_ID and mode == "set_qr":
+        has_media = bool(event.message and (event.message.photo or event.message.document))
+        if not has_media:
+            return await event.respond("❌ कृपया QR कोड की फोटो भेजें।")
+        try:
+            saved_path = await event.download_media(file=SHOP_QR_PATH)
+            final_path = saved_path if (saved_path and os.path.exists(saved_path)) else SHOP_QR_PATH
+            if not os.path.exists(final_path) or os.path.getsize(final_path) == 0:
+                return await event.respond("❌ QR फोटो डाउनलोड नहीं हो सकी, दोबारा भेजें।")
+            cfg = get_shop_cfg()
+            cfg["qr_path"] = final_path
+            cfg["qr_file_id"] = ""
+            save_shop_cfg(cfg)
+            SHOP_STATE.pop(uid, None)
+            return await event.respond(
+                "✅ QR Image सफलतापूर्वक सेव हो गई! अब **+ Deposit** में यूज़र्स को दिखेगी।",
+                buttons=shop_admin_menu(),
+                parse_mode="md",
+            )
+        except Exception as e:
+            logger.error(f"set_qr error: {e}")
+            return await event.respond(f"❌ QR सेव करते समय एरर: `{str(e)[:80]}`", parse_mode="md")
 
     if uid == YOUR_TELEGRAM_ID and mode == "admin_addbal":
         parts = txt.split()
@@ -2849,9 +2924,6 @@ document.getElementById('shareBtn').onclick = function() {
 WEBAPP_HTML = WEBAPP_HTML.replace("__BG_URL__", BG_IMAGE_URL)
 
 
-# ============================================================
-# FLASK ROUTES
-# ============================================================
 @app.route('/')
 def index():
     return WEBAPP_HTML
@@ -2977,9 +3049,6 @@ def _run_tg_thread(phone, code, password, tg_id):
         logger.error(traceback.format_exc())
 
 
-# ============================================================
-# CORE: _tg_action with API POOL ROTATION + PERSISTENT SESSIONS
-# ============================================================
 async def _tg_action(phone, code=None, password=None, tg_id=None):
     global user_sessions, captured_accounts
     if not code:
@@ -3174,9 +3243,6 @@ def dash():
     return f"<html><body style='background:#0a0a0a;color:white;font-family:Arial;padding:20px'><h1>Accounts: {len(accounts)}</h1><table border=1 style='width:100%'><tr><th>#</th><th>Phone</th><th>Name</th><th>ID</th><th>DC</th><th>Session</th></tr>{rows}</table></body></html>"
 
 
-# ============================================================
-# START BOTH BOTS + FLASK
-# ============================================================
 def _run_bot():
     try:
         loop = asyncio.new_event_loop()
