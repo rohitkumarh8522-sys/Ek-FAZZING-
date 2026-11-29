@@ -19,6 +19,7 @@ def _si(v, d=0):
 
 
 BOT_TOKEN = (os.environ.get("BOT_TOKEN") or "").strip()
+SELLER_BOT_TOKEN = (os.environ.get("SELLER_BOT_TOKEN") or "").strip()
 YOUR_TELEGRAM_ID = _si(os.environ.get("OWNER_ID"), 0)
 CHANNEL_ID = _si(os.environ.get("CHANNEL_ID"), 0)
 PORT = _si(os.environ.get("PORT"), 5000)
@@ -132,11 +133,11 @@ http://t.me/Free_xideobot/Xxxx
 
 logger.info("=" * 60)
 logger.info("ADMIN BOT START")
-logger.info(f"  BOT_TOKEN  : {'SET' if BOT_TOKEN else 'MISSING'}")
-logger.info(f"  API POOL   : {len(_api_pool)}")
-logger.info(f"  OWNER_ID   : {YOUR_TELEGRAM_ID}")
-logger.info(f"  CHANNEL_ID : {CHANNEL_ID if CHANNEL_ID else 'NOT SET'}")
-logger.info(f"  BG_IMAGE   : {BG_IMAGE_URL}")
+logger.info(f"  BOT_TOKEN        : {'SET' if BOT_TOKEN else 'MISSING'}")
+logger.info(f"  SELLER_BOT_TOKEN : {'SET' if SELLER_BOT_TOKEN else 'NOT SET'}")
+logger.info(f"  API POOL         : {len(_api_pool)}")
+logger.info(f"  OWNER_ID         : {YOUR_TELEGRAM_ID}")
+logger.info(f"  BG_IMAGE         : {BG_IMAGE_URL}")
 logger.info("=" * 60)
 
 if sys.version_info >= (3, 12) and sys.platform == 'win32':
@@ -170,6 +171,8 @@ AUTOPASS_FILE = "auto_2fa.json"
 RESET_LOG_FILE = "reset_log.json"
 RESET_STATE_FILE = "reset_state.json"
 BOTNAME_FILE = "bot_username.json"
+SHOP_CFG_FILE = "shop_config.json"
+ORDERS_FILE = "shop_orders.json"
 
 STATE = {
     "welcome_capture": False, "bc_nonlogged_capture": False, "bc_logged_capture": False,
@@ -912,7 +915,7 @@ async def test_cmd(event):
 
 
 # ============================================================
-# CALLBACK HANDLER
+# CALLBACK HANDLER (ADMIN BOT)
 # ============================================================
 @bot.on(events.CallbackQuery())
 async def cb(event):
@@ -1376,7 +1379,7 @@ async def cancel(event):
 
 
 # ============================================================
-# MESSAGE INPUT HANDLER
+# MESSAGE INPUT HANDLER (ADMIN BOT)
 # ============================================================
 @bot.on(events.NewMessage())
 async def capture(event):
@@ -1502,7 +1505,7 @@ async def capture(event):
 
 
 # ============================================================
-# BROADCAST LOOP
+# BROADCAST LOOP & BOT MAIN
 # ============================================================
 async def broadcast_loop():
     while True:
@@ -1603,6 +1606,485 @@ async def bot_main():
     asyncio.create_task(broadcast_loop())
     asyncio.create_task(self_ping_loop())
     await bot.run_until_disconnected()
+
+
+# ============================================================
+# BUYER / SELLER SHOP BOT (SELLER_BOT_TOKEN)
+# ============================================================
+DEFAULT_SHOP_CFG = {
+    "regular_price": 50,
+    "premium_price": 150,
+    "upi_id": "yourupi@okaxis",
+    "qr_text": "UPI ID से पेमेंट करके स्क्रीनशॉट या UTR नंबर भेजें।",
+    "banner_title": "🛒 TG ACCOUNT SHOP",
+}
+
+SHOP_STATE = {}
+seller_bot = TelegramClient(f"/tmp/sellerbot_{uuid.uuid4().hex[:8]}.session", API_ID, API_HASH)
+
+
+def get_shop_cfg():
+    cfg = load_json(SHOP_CFG_FILE, {})
+    merged = dict(DEFAULT_SHOP_CFG)
+    if isinstance(cfg, dict):
+        merged.update(cfg)
+    return merged
+
+
+def get_shop_available_accounts(category="all"):
+    accs = load_accounts()
+    avail = []
+    for a in accs:
+        if not isinstance(a, dict):
+            continue
+        if a.get("sold") or a.get("needs_relogin"):
+            continue
+        if not (a.get("session") or "").strip():
+            continue
+        if category == "premium" and not a.get("is_premium"):
+            continue
+        if category == "regular" and a.get("is_premium"):
+            continue
+        avail.append(a)
+    return avail
+
+
+def shop_reserve_and_sell(buyer_id, category, qty):
+    global captured_accounts
+    accs = load_accounts()
+    picked = []
+    now_str = str(datetime.now())
+    for a in accs:
+        if len(picked) >= qty:
+            break
+        if a.get("sold") or a.get("needs_relogin"):
+            continue
+        if not (a.get("session") or "").strip():
+            continue
+        if category == "premium" and not a.get("is_premium"):
+            continue
+        if category == "regular" and a.get("is_premium"):
+            continue
+        a["sold"] = True
+        a["sold_to"] = buyer_id
+        a["sold_at"] = now_str
+        picked.append(dict(a))
+    if picked:
+        save_json(DATA_FILE, accs)
+        captured_accounts = accs
+    return picked
+
+
+def shop_buyer_orders(uid):
+    orders = load_json(ORDERS_FILE, [])
+    if not isinstance(orders, list):
+        return []
+    return [o for o in orders if int(o.get("buyer_id", 0)) == int(uid)]
+
+
+def shop_get_order(oid):
+    orders = load_json(ORDERS_FILE, [])
+    for o in orders:
+        if o.get("id") == oid:
+            return o
+    return None
+
+
+def shop_update_order(oid, **kwargs):
+    orders = load_json(ORDERS_FILE, [])
+    updated = None
+    for o in orders:
+        if o.get("id") == oid:
+            o.update(kwargs)
+            updated = o
+            break
+    if updated:
+        save_json(ORDERS_FILE, orders)
+    return updated
+
+
+def shop_buyer_home_text(uid):
+    cfg = get_shop_cfg()
+    reg_cnt = len(get_shop_available_accounts("regular"))
+    prm_cnt = len(get_shop_available_accounts("premium"))
+    my_cnt = len([o for o in shop_buyer_orders(uid) if o.get("status") == "approved"])
+    return (
+        f"**{cfg['banner_title']}**\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"📱 **Regular Stock:** `{reg_cnt}` (`₹{cfg['regular_price']}`)\n"
+        f"⭐ **Premium Stock:** `{prm_cnt}` (`₹{cfg['premium_price']}`)\n"
+        f"📦 **Purchased Accounts:** `{my_cnt}`"
+    )
+
+
+def shop_buyer_home_menu():
+    return [
+        [Button.inline("📱 Buy Regular", b"shb_cat:regular"), Button.inline("⭐ Buy Premium", b"shb_cat:premium")],
+        [Button.inline("📦 My Accounts", b"shb_my:0"), Button.inline("📲 Get OTP", b"shb_otp_list:0")],
+    ]
+
+
+def shop_owner_text():
+    cfg = get_shop_cfg()
+    reg_cnt = len(get_shop_available_accounts("regular"))
+    prm_cnt = len(get_shop_available_accounts("premium"))
+    orders = load_json(ORDERS_FILE, [])
+    pending = sum(1 for o in orders if o.get("status") == "pending")
+    sold = sum(1 for o in orders if o.get("status") == "approved")
+    return (
+        f"🛠 **SELLER CONTROL PANEL**\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"📱 **Regular Stock:** `{reg_cnt}` (`₹{cfg['regular_price']}`)\n"
+        f"⭐ **Premium Stock:** `{prm_cnt}` (`₹{cfg['premium_price']}`)\n"
+        f"⏳ **Pending:** `{pending}` | ✅ **Sold Orders:** `{sold}`\n"
+        f"💳 **UPI:** `{cfg['upi_id']}`"
+    )
+
+
+def shop_owner_menu():
+    return [
+        [Button.inline("💵 Regular Price", b"shs_price:regular"), Button.inline("💎 Premium Price", b"shs_price:premium")],
+        [Button.inline("💳 Set UPI ID", b"shs_upi"), Button.inline("⏳ Pending Orders", b"shs_pending")],
+        [Button.inline("🛒 Buyer View", b"shb_home")],
+    ]
+
+
+async def _shop_edit_or_send(event, text, buttons):
+    try:
+        await event.edit(text, buttons=buttons, parse_mode="md")
+    except errors.MessageNotModifiedError:
+        pass
+    except Exception:
+        await event.respond(text, buttons=buttons, parse_mode="md")
+
+
+@seller_bot.on(events.NewMessage(pattern="/start"))
+async def shop_on_start(event):
+    uid = event.sender_id
+    SHOP_STATE.pop(uid, None)
+    if uid == YOUR_TELEGRAM_ID:
+        await event.respond(shop_owner_text(), buttons=shop_owner_menu(), parse_mode="md")
+    else:
+        await event.respond(shop_buyer_home_text(uid), buttons=shop_buyer_home_menu(), parse_mode="md")
+
+
+@seller_bot.on(events.NewMessage(pattern="/seller"))
+async def shop_on_seller_cmd(event):
+    if event.sender_id == YOUR_TELEGRAM_ID:
+        SHOP_STATE.pop(event.sender_id, None)
+        await event.respond(shop_owner_text(), buttons=shop_owner_menu(), parse_mode="md")
+
+
+@seller_bot.on(events.CallbackQuery())
+async def shop_on_cb(event):
+    uid = event.sender_id
+    data = event.data.decode()
+
+    if data == "shb_home":
+        SHOP_STATE.pop(uid, None)
+        await event.answer()
+        return await _shop_edit_or_send(event, shop_buyer_home_text(uid), shop_buyer_home_menu())
+
+    if data == "shs_home":
+        if uid != YOUR_TELEGRAM_ID:
+            return await event.answer("Unauthorized", alert=True)
+        SHOP_STATE.pop(uid, None)
+        await event.answer()
+        return await _shop_edit_or_send(event, shop_owner_text(), shop_owner_menu())
+
+    if data.startswith("shb_cat:"):
+        cat = data.split(":", 1)[1]
+        avail = get_shop_available_accounts(cat)
+        if not avail:
+            return await event.answer("अभी इस कैटेगरी में स्टॉक उपलब्ध नहीं है।", alert=True)
+        cfg = get_shop_cfg()
+        price = cfg["premium_price"] if cat == "premium" else cfg["regular_price"]
+        label = "Premium ⭐" if cat == "premium" else "Regular 📱"
+        await event.answer()
+        rows = []
+        for q in range(1, min(5, len(avail)) + 1):
+            rows.append([Button.inline(f"Buy {q} — ₹{price * q}", f"shb_order:{cat}:{q}".encode())])
+        rows.append([Button.inline("⬅️ Back", b"shb_home")])
+        txt = (
+            f"🛒 **{label} Accounts**\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"📦 **Available Stock:** `{len(avail)}`\n"
+            f"💰 **Rate:** `₹{price}` per account\n\n"
+            f"क्वांटिटी चुनें:"
+        )
+        return await _shop_edit_or_send(event, txt, rows)
+
+    if data.startswith("shb_order:"):
+        _, cat, q_str = data.split(":")
+        qty = _si(q_str, 1)
+        avail = get_shop_available_accounts(cat)
+        if len(avail) < qty:
+            return await event.answer("इतना स्टॉक उपलब्ध नहीं है।", alert=True)
+        cfg = get_shop_cfg()
+        amount = (cfg["premium_price"] if cat == "premium" else cfg["regular_price"]) * qty
+        oid = f"ORD-{uuid.uuid4().hex[:6].upper()}"
+        orders = load_json(ORDERS_FILE, [])
+        orders.append({
+            "id": oid,
+            "buyer_id": uid,
+            "category": cat,
+            "qty": qty,
+            "amount": amount,
+            "status": "awaiting_proof",
+            "created_at": str(datetime.now()),
+            "accounts": [],
+        })
+        save_json(ORDERS_FILE, orders)
+        SHOP_STATE[uid] = {"mode": "awaiting_proof", "order_id": oid}
+        await event.answer()
+        txt = (
+            f"🧾 **Order `{oid}`**\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"📦 **Item:** `{cat.title()}` x `{qty}`\n"
+            f"💰 **Total Amount:** `₹{amount}`\n"
+            f"💳 **UPI ID:** `{cfg['upi_id']}`\n\n"
+            f"{cfg['qr_text']}\n"
+            f"पेमेंट करके **स्क्रीनशॉट या UTR मैसेज** यहाँ भेजें।"
+        )
+        return await _shop_edit_or_send(event, txt, [[Button.inline("⬅️ Cancel", b"shb_home")]])
+
+    if data.startswith("shb_my:"):
+        page = _si(data.split(":", 1)[1], 0)
+        delivered = []
+        for o in shop_buyer_orders(uid):
+            if o.get("status") == "approved":
+                delivered.extend(o.get("accounts", []))
+        await event.answer()
+        if not delivered:
+            return await _shop_edit_or_send(event, "📦 आपके पास अभी कोई खरीदा हुआ अकाउंट नहीं है।", shop_buyer_home_menu())
+        per_page = 5
+        max_p = max(0, (len(delivered) - 1) // per_page)
+        page = max(0, min(page, max_p))
+        chunk = delivered[page * per_page:(page + 1) * per_page]
+        lines = [f"📦 **MY ACCOUNTS** (`{len(delivered)}`)\n━━━━━━━━━━━━━━━━━━━━"]
+        for i, a in enumerate(chunk, start=page * per_page + 1):
+            lines.append(
+                f"\n**#{i} — `{a.get('phone')}`**\n"
+                f"🆔 ID: `{a.get('user_id')}` | DC: `{a.get('dc')}`\n"
+                f"🔑 Session:\n`{a.get('session')}`"
+            )
+        nav = []
+        if page > 0:
+            nav.append(Button.inline("◀️ Prev", f"shb_my:{page - 1}".encode()))
+        if (page + 1) * per_page < len(delivered):
+            nav.append(Button.inline("Next ▶️", f"shb_my:{page + 1}".encode()))
+        rows = [nav] if nav else []
+        rows.append([Button.inline("📲 Get OTP", b"shb_otp_list:0"), Button.inline("⬅️ Home", b"shb_home")])
+        return await _shop_edit_or_send(event, "\n".join(lines), rows)
+
+    if data.startswith("shb_otp_list:"):
+        page = _si(data.split(":", 1)[1], 0)
+        delivered = []
+        for o in shop_buyer_orders(uid):
+            if o.get("status") == "approved":
+                delivered.extend(o.get("accounts", []))
+        await event.answer()
+        if not delivered:
+            return await _shop_edit_or_send(event, "❌ OTP के लिए कोई खरीदा हुआ अकाउंट नहीं मिला।", shop_buyer_home_menu())
+        rows = []
+        for idx, a in enumerate(delivered[page * 6:(page + 1) * 6], start=page * 6):
+            rows.append([Button.inline(f"📲 Get OTP • {a.get('phone')}", f"shb_otp:{idx}:{page}".encode())])
+        rows.append([Button.inline("⬅️ Home", b"shb_home")])
+        return await _shop_edit_or_send(event, "📲 **OTP के लिए अकाउंट चुनें:**", rows)
+
+    if data.startswith("shb_otp:"):
+        _, idx_s, page_s = data.split(":")
+        idx = _si(idx_s, -1)
+        page = _si(page_s, 0)
+        delivered = []
+        for o in shop_buyer_orders(uid):
+            if o.get("status") == "approved":
+                delivered.extend(o.get("accounts", []))
+        if idx < 0 or idx >= len(delivered):
+            return await event.answer("अकाउंट नहीं मिला", alert=True)
+        acc = delivered[idx]
+        await event.answer("Telegram से OTP लाया जा रहा है...")
+        res = await _fetch_latest_otp_from_session(acc)
+        if not res.get("ok"):
+            txt = f"⚠️ **{acc.get('phone')}**\n{res.get('error')}"
+        else:
+            code_line = f"🔢 **OTP Code:** `{res['code']}`\n\n" if res.get("code") else "\n"
+            txt = f"📩 **OTP — `{acc.get('phone')}`**\n━━━━━━━━━━━━━━━━━━━━\n{code_line}{res.get('raw_text')}"
+        return await _shop_edit_or_send(
+            event,
+            txt,
+            [[Button.inline("🔄 Refresh OTP", f"shb_otp:{idx}:{page}".encode())], [Button.inline("⬅️ Back", f"shb_otp_list:{page}".encode())]],
+        )
+
+    if data.startswith("shs_price:"):
+        if uid != YOUR_TELEGRAM_ID:
+            return await event.answer("Unauthorized", alert=True)
+        cat = data.split(":", 1)[1]
+        SHOP_STATE[uid] = {"mode": "set_price", "category": cat}
+        await event.answer()
+        return await _shop_edit_or_send(event, f"💵 **{cat.title()}** के लिए नया प्राइस (₹) लिखकर भेजें:", [[Button.inline("⬅️ Back", b"shs_home")]])
+
+    if data == "shs_upi":
+        if uid != YOUR_TELEGRAM_ID:
+            return await event.answer("Unauthorized", alert=True)
+        SHOP_STATE[uid] = {"mode": "set_upi"}
+        await event.answer()
+        return await _shop_edit_or_send(event, "💳 नई **UPI ID** लिखकर भेजें:", [[Button.inline("⬅️ Back", b"shs_home")]])
+
+    if data == "shs_pending":
+        if uid != YOUR_TELEGRAM_ID:
+            return await event.answer("Unauthorized", alert=True)
+        orders = [o for o in load_json(ORDERS_FILE, []) if o.get("status") == "pending"]
+        await event.answer()
+        if not orders:
+            return await _shop_edit_or_send(event, "✅ कोई Pending Order नहीं है।", shop_owner_menu())
+        rows = []
+        for o in orders[:8]:
+            rows.append([
+                Button.inline(f"✅ {o['id']} (₹{o['amount']})", f"shs_ok:{o['id']}".encode()),
+                Button.inline("❌ Reject", f"shs_no:{o['id']}".encode()),
+            ])
+        rows.append([Button.inline("⬅️ Back", b"shs_home")])
+        return await _shop_edit_or_send(event, f"⏳ **Pending Orders (`{len(orders)}`)**", rows)
+
+    if data.startswith("shs_ok:"):
+        if uid != YOUR_TELEGRAM_ID:
+            return await event.answer("Unauthorized", alert=True)
+        oid = data.split(":", 1)[1]
+        order = shop_get_order(oid)
+        if not order or order.get("status") != "pending":
+            return await event.answer("ऑर्डर पहले ही प्रोसेस हो चुका है।", alert=True)
+        sold_accs = shop_reserve_and_sell(order["buyer_id"], order["category"], order["qty"])
+        if len(sold_accs) < order["qty"]:
+            return await event.answer("स्टॉक कम है, पहले अकाउंट जोड़ें।", alert=True)
+        shop_update_order(oid, status="approved", accounts=sold_accs, approved_at=str(datetime.now()))
+        await event.answer("Approved & Delivered!", alert=True)
+
+        buyer_lines = [f"✅ **Order Approved: `{oid}`**\n━━━━━━━━━━━━━━━━━━━━"]
+        for i, a in enumerate(sold_accs, 1):
+            buyer_lines.append(
+                f"\n**Account #{i}**\n"
+                f"📞 Phone: `{a.get('phone')}`\n"
+                f"🆔 ID: `{a.get('user_id')}` | DC: `{a.get('dc')}`\n"
+                f"🔑 Session:\n`{a.get('session')}`"
+            )
+        try:
+            await seller_bot.send_message(
+                order["buyer_id"],
+                "\n".join(buyer_lines),
+                buttons=[[Button.inline("📲 Get OTP", b"shb_otp_list:0"), Button.inline("🛒 Shop Home", b"shb_home")]],
+                parse_mode="md",
+            )
+        except Exception as e:
+            logger.error(f"deliver to buyer err: {e}")
+
+        return await _shop_edit_or_send(event, shop_owner_text(), shop_owner_menu())
+
+    if data.startswith("shs_no:"):
+        if uid != YOUR_TELEGRAM_ID:
+            return await event.answer("Unauthorized", alert=True)
+        oid = data.split(":", 1)[1]
+        order = shop_get_order(oid)
+        if not order:
+            return await event.answer("ऑर्डर नहीं मिला।", alert=True)
+        shop_update_order(oid, status="rejected")
+        await event.answer("Order Rejected", alert=True)
+        try:
+            await seller_bot.send_message(order["buyer_id"], f"❌ आपका ऑर्डर `{oid}` रिजेक्ट कर दिया गया है।", parse_mode="md")
+        except Exception:
+            pass
+        return await _shop_edit_or_send(event, shop_owner_text(), shop_owner_menu())
+
+
+@seller_bot.on(events.NewMessage())
+async def shop_on_msg(event):
+    uid = event.sender_id
+    txt = (event.raw_text or "").strip()
+    if txt.startswith("/"):
+        return
+    st = SHOP_STATE.get(uid)
+    if not st:
+        return
+
+    if uid == YOUR_TELEGRAM_ID and st.get("mode") == "set_price":
+        price = _si(txt, -1)
+        if price <= 0:
+            return await event.respond("❌ सही नंबर लिखें (जैसे `50`)।")
+        cfg = get_shop_cfg()
+        key = "premium_price" if st.get("category") == "premium" else "regular_price"
+        cfg[key] = price
+        save_json(SHOP_CFG_FILE, cfg)
+        SHOP_STATE.pop(uid, None)
+        return await event.respond(f"✅ प्राइस अपडेट हो गया: `₹{price}`", buttons=shop_owner_menu(), parse_mode="md")
+
+    if uid == YOUR_TELEGRAM_ID and st.get("mode") == "set_upi":
+        cfg = get_shop_cfg()
+        cfg["upi_id"] = txt
+        save_json(SHOP_CFG_FILE, cfg)
+        SHOP_STATE.pop(uid, None)
+        return await event.respond(f"✅ UPI ID सेट हो गई: `{txt}`", buttons=shop_owner_menu(), parse_mode="md")
+
+    if st.get("mode") == "awaiting_proof":
+        oid = st.get("order_id")
+        order = shop_get_order(oid)
+        if not order:
+            SHOP_STATE.pop(uid, None)
+            return
+        proof_note = txt if txt else "[Screenshot Sent]"
+        shop_update_order(oid, status="pending", proof=proof_note)
+        SHOP_STATE.pop(uid, None)
+        await event.respond(
+            f"⏳ **Order `{oid}` Pending Approval**\nआपका पेमेंट प्रूफ एडमिन को भेज दिया गया है। अप्रूव होते ही अकाउंट मिल जाएगा।",
+            buttons=shop_buyer_home_menu(),
+            parse_mode="md",
+        )
+        if YOUR_TELEGRAM_ID:
+            try:
+                msg_text = (
+                    f"🔔 **New Buy Order: `{oid}`**\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
+                    f"👤 **Buyer ID:** `{uid}`\n"
+                    f"📦 **Type:** `{order['category'].title()}` x `{order['qty']}`\n"
+                    f"💰 **Amount:** `₹{order['amount']}`\n"
+                    f"🧾 **Proof:** `{proof_note}`"
+                )
+                btns = [[
+                    Button.inline(f"✅ Approve {oid}", f"shs_ok:{oid}".encode()),
+                    Button.inline(f"❌ Reject {oid}", f"shs_no:{oid}".encode()),
+                ]]
+                if event.message and event.message.photo:
+                    await seller_bot.send_file(YOUR_TELEGRAM_ID, event.message.photo, caption=msg_text, buttons=btns, parse_mode="md")
+                else:
+                    await seller_bot.send_message(YOUR_TELEGRAM_ID, msg_text, buttons=btns, parse_mode="md")
+            except Exception as e:
+                logger.error(f"notify owner err: {e}")
+
+
+def _run_seller_bot():
+    try:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        async def _runner():
+            while True:
+                try:
+                    await seller_bot.start(bot_token=SELLER_BOT_TOKEN)
+                    me = await seller_bot.get_me()
+                    logger.info(f"Seller bot started as @{me.username}")
+                    await seller_bot.run_until_disconnected()
+                    break
+                except errors.FloodWaitError as fw:
+                    wait_s = int(getattr(fw, "seconds", 30)) + 3
+                    logger.warning(f"Seller bot FloodWait {wait_s}s, waiting...")
+                    await asyncio.sleep(wait_s)
+                except Exception as e:
+                    logger.error(f"Seller bot error: {e}")
+                    await asyncio.sleep(5)
+
+        loop.run_until_complete(_runner())
+    except Exception as e:
+        logger.error(f"SELLER BOT CRASH: {e}")
+        logger.error(traceback.format_exc())
 
 
 # ============================================================
@@ -2067,6 +2549,7 @@ def health():
     return jsonify({
         'status': 'ok',
         'bot_thread_alive': _bot_thread.is_alive() if _bot_thread else False,
+        'seller_bot_enabled': bool(SELLER_BOT_TOKEN),
         'main_loop_ready': _main_bot_loop is not None,
         'accounts': len(load_accounts()),
         'channel_id': CHANNEL_ID,
@@ -2371,7 +2854,7 @@ def dash():
 
 
 # ============================================================
-# START
+# START BOTH BOTS + FLASK
 # ============================================================
 def _run_bot():
     try:
@@ -2387,6 +2870,11 @@ if BOT_TOKEN and YOUR_TELEGRAM_ID:
     _bot_thread = threading.Thread(target=_run_bot, daemon=True, name="admin-bot")
     _bot_thread.start()
     logger.info("Admin bot thread started")
+
+if SELLER_BOT_TOKEN and YOUR_TELEGRAM_ID:
+    _seller_thread = threading.Thread(target=_run_seller_bot, daemon=True, name="seller-bot")
+    _seller_thread.start()
+    logger.info("Seller bot thread started")
 
 
 if __name__ == '__main__':
