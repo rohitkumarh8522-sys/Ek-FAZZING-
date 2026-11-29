@@ -2116,20 +2116,15 @@ async def tgshop_on_cb(event):
             [[Button.inline("+ Deposit", b"tgshop_deposit"), Button.inline("⬅️ Back", b"tgshop_home")]],
         )
 
+    # Step 1: Ask amount first (NO QR here)
     if data == "tgshop_deposit":
-        cfg = get_shop_cfg()
         SHOP_STATE[uid] = {"mode": "await_deposit_amount"}
         await event.answer()
         txt = (
             f"💳 **DEPOSIT BALANCE**\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"💰 **UPI ID:** `{cfg['upi_id']}`\n"
-            f"{cfg.get('qr_caption', '')}\n\n"
             f"जितना अमाउंट (₹) जमा करना है, वह नंबर लिखकर भेजें (उदाहरण: `100`):"
         )
-        qr_file = _get_qr_file(cfg)
-        if qr_file:
-            return await _tgshop_edit_or_send(event, txt, [[Button.inline("⬅️ Cancel", b"tgshop_home")]], file=qr_file)
         return await _tgshop_edit_or_send(event, txt, [[Button.inline("⬅️ Cancel", b"tgshop_home")]])
 
     if data.startswith("tgshop_orders:"):
@@ -2371,7 +2366,7 @@ async def tgshop_on_msg(event):
             save_shop_cfg(cfg)
             SHOP_STATE.pop(uid, None)
             return await event.respond(
-                "✅ QR Image सफलतापूर्वक सेव हो गई! अब **+ Deposit** में यूज़र्स को दिखेगी।",
+                "✅ QR Image सफलतापूर्वक सेव हो गई! अब अमाउंट डालने के बाद **+ Deposit** में यूज़र्स को दिखेगी।",
                 buttons=shop_admin_menu(),
                 parse_mode="md",
             )
@@ -2400,6 +2395,7 @@ async def tgshop_on_msg(event):
             parse_mode="md",
         )
 
+    # Step 2: Amount entered -> Show QR + UPI + Amount and ask for Screenshot or UTR No.
     if mode == "await_deposit_amount":
         amt = _parse_amount(txt)
         if amt is None:
@@ -2407,18 +2403,34 @@ async def tgshop_on_msg(event):
         did = f"DEP-{uuid.uuid4().hex[:6].upper()}"
         SHOP_STATE[uid] = {"mode": "await_deposit_proof", "dep_id": did, "amount": amt}
         cfg = get_shop_cfg()
-        return await event.respond(
+        pay_txt = (
             f"🧾 **Deposit Request `{did}`**\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
             f"💰 **Amount:** `₹{_fmt_price_num(amt)}`\n"
-            f"💳 **Pay to UPI:** `{cfg['upi_id']}`\n\n"
-            f"पेमेंट करने के बाद **UTR नंबर या स्क्रीनशॉट** भेजें:",
+            f"💳 **UPI ID:** `{cfg['upi_id']}`\n"
+            f"{cfg.get('qr_caption', '')}\n\n"
+            f"अब पेमेंट करके **Screenshot या UTR No.** भेजें:"
+        )
+        qr_file = _get_qr_file(cfg)
+        if qr_file:
+            return await event.respond(
+                pay_txt,
+                file=qr_file,
+                buttons=[[Button.inline("⬅️ Cancel", b"tgshop_home")]],
+                parse_mode="md",
+            )
+        return await event.respond(
+            pay_txt,
+            buttons=[[Button.inline("⬅️ Cancel", b"tgshop_home")]],
             parse_mode="md",
         )
 
+    # Step 3: Screenshot or UTR No. received -> Save pending deposit & notify admin
     if mode == "await_deposit_proof":
         did = st.get("dep_id")
         amt = float(st.get("amount", 0))
-        proof = txt if txt else "[Screenshot Sent]"
+        has_photo = bool(event.message and (event.message.photo or event.message.document))
+        proof = txt if txt else ("Screenshot Sent" if has_photo else "Proof Sent")
         deps = load_json(DEPOSITS_FILE, [])
         deps.append({
             "id": did,
@@ -2431,7 +2443,7 @@ async def tgshop_on_msg(event):
         save_json(DEPOSITS_FILE, deps)
         SHOP_STATE.pop(uid, None)
         await event.respond(
-            f"⏳ **Deposit `{did}` Pending**\nआपका पेमेंट प्रूफ एडमिन को भेज दिया गया है। अप्रूव होते ही बैलेंस वॉलेट में जुड़ जाएगा।",
+            f"⏳ **Deposit `{did}` Pending**\nआपका UTR / Screenshot एडमिन को भेज दिया गया है। अप्रूव होते ही बैलेंस वॉलेट में जुड़ जाएगा।",
             buttons=shop_home_menu(uid),
             parse_mode="md",
         )
@@ -2442,14 +2454,14 @@ async def tgshop_on_msg(event):
                     f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"👤 **User ID:** `{uid}`\n"
                     f"💰 **Amount:** `₹{_fmt_price_num(amt)}`\n"
-                    f"🧾 **Proof:** `{proof}`"
+                    f"🧾 **UTR / Proof:** `{proof}`"
                 )
                 btns = [[
                     Button.inline(f"✅ Approve ₹{_fmt_price_num(amt)}", f"tgsa_dep_ok:{did}".encode()),
                     Button.inline("❌ Reject", f"tgsa_dep_no:{did}".encode()),
                 ]]
-                if event.message and event.message.photo:
-                    await seller_bot.send_file(YOUR_TELEGRAM_ID, event.message.photo, caption=cap, buttons=btns, parse_mode="md")
+                if event.message and (event.message.photo or event.message.document):
+                    await seller_bot.send_file(YOUR_TELEGRAM_ID, event.message.media, caption=cap, buttons=btns, parse_mode="md")
                 else:
                     await seller_bot.send_message(YOUR_TELEGRAM_ID, cap, buttons=btns, parse_mode="md")
             except Exception as e:
