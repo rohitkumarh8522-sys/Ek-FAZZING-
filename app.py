@@ -1590,7 +1590,6 @@ async def bot_main():
 
 # ============================================================
 # BUYER / SELLER SHOP BOT (SELLER_BOT_TOKEN)
-# User Plan: पहले जैसा सिंपल | Seller Admin: नया वाला
 # ============================================================
 SHOP_CFG_FILE = "shop_config.json"
 SHOP_USERS_FILE = "shop_users.json"
@@ -2200,7 +2199,6 @@ async def tgshop_on_cb(event):
         rows.append([Button.inline("⬅️ Back", b"tgshop_home")])
         return await _tgshop_edit_or_send(event, "\n".join(lines), rows)
 
-    # ---- SELLER ADMIN PANEL (नया वाला) ----
     if data == "tgshop_admin":
         if uid != YOUR_TELEGRAM_ID:
             return await event.answer("Unauthorized", alert=True)
