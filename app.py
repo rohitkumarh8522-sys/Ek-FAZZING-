@@ -1589,7 +1589,8 @@ async def bot_main():
 
 
 # ============================================================
-# BUYER / SELLER SHOP BOT — REDESIGNED & ADVANCED (SELLER_BOT_TOKEN)
+# BUYER / SELLER SHOP BOT (SELLER_BOT_TOKEN)
+# User Plan: पहले जैसा सिंपल | Seller Admin: नया वाला
 # ============================================================
 SHOP_CFG_FILE = "shop_config.json"
 SHOP_USERS_FILE = "shop_users.json"
@@ -1634,8 +1635,7 @@ def _effective_price(cfg):
     base = float(cfg.get("account_price", 22.1))
     disc = float(cfg.get("discount_pct", 0.0))
     if disc > 0:
-        final_p = max(1.0, round(base * (1.0 - disc / 100.0), 2))
-        return final_p
+        return max(1.0, round(base * (1.0 - disc / 100.0), 2))
     return round(base, 2)
 
 
@@ -1854,23 +1854,16 @@ def shop_home_text(uid, first_name="Friend"):
     stock_cnt = len(get_shop_stock())
     eff_price = _effective_price(cfg)
     disc = float(cfg.get("discount_pct", 0.0))
-    price_line = f"💵 **Account Rate:** `₹{_fmt_price_num(eff_price)}`"
+    price_line = f"💵 **Price:** `₹{_fmt_price_num(eff_price)}`"
     if disc > 0:
         price_line += f" ~~`₹{_fmt_price_num(cfg['account_price'])}`~~ (-{_fmt_price_num(disc)}%)"
-    status_line = "🟢 **Store Status:** `ONLINE`" if cfg.get("store_open", True) else "🔴 **Store Status:** `PAUSED`"
-    safe_name = (first_name or "Friend").replace("*", "").replace("`", "")
-
     return (
-        f"✨ **APEX ACCOUNT HUB** ✨\n"
-        f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"👋 स्वागत है, **{safe_name}**!\n"
-        f"{status_line} • 📦 **In Stock:** `{stock_cnt}`\n"
+        f"🛒 **Account Store**\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💰 **Balance:** `₹{bal_str}`\n"
         f"{price_line}\n"
-        f"💰 **Wallet Balance:** `₹{bal_str}`\n"
-        f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"⚡ **Instant Delivery** • 🔐 **2FA Support**\n"
-        f"📲 **One-Tap Login Code** • 💳 **Quick Wallet**\n\n"
-        f"नीचे से अपना विकल्प चुनें:"
+        f"📦 **Available:** `{stock_cnt}`\n\n"
+        f"नीचे से विकल्प चुनें:"
     )
 
 
@@ -1880,8 +1873,8 @@ def shop_home_menu(uid):
     sup_url = f"https://t.me/{sup_user}" if sup_user else "https://t.me/Telegram"
     rows = [
         [Button.inline("🛒 Buy Accounts", b"tgshop_accs:0")],
-        [Button.inline("💳 Wallet", b"tgshop_wallet"), Button.inline("➕ Add Funds", b"tgshop_deposit")],
-        [Button.inline("🧾 My Orders", b"tgshop_orders:0"), Button.url("💬 Support", sup_url)],
+        [Button.inline("💰 Balance", b"tgshop_wallet"), Button.inline("➕ Add Funds", b"tgshop_deposit")],
+        [Button.inline("📦 My Orders", b"tgshop_orders:0"), Button.url("💬 Support", sup_url)],
     ]
     if uid == YOUR_TELEGRAM_ID:
         rows.append([Button.inline("⚙️ Seller Admin Console", b"tgshop_admin")])
@@ -1990,8 +1983,8 @@ async def tgshop_on_cb(event):
         if not cfg.get("store_open", True) and uid != YOUR_TELEGRAM_ID:
             return await _tgshop_edit_or_send(
                 event,
-                "🔴 **Store Temporarily Paused**\n━━━━━━━━━━━━━━━━━━━━━━\nअभी स्टोर में मेंटेनेंस/अपडेट चल रहा है। कृपया थोड़ी देर बाद प्रयास करें।",
-                [[Button.inline("⬅️ Back to Menu", b"tgshop_home")]],
+                "🔴 स्टोर अभी बंद है। कृपया बाद में कोशिश करें।",
+                [[Button.inline("⬅️ Back", b"tgshop_home")]],
             )
 
         price = _effective_price(cfg)
@@ -2004,8 +1997,8 @@ async def tgshop_on_cb(event):
         if not stock:
             return await _tgshop_edit_or_send(
                 event,
-                f"📭 **Out of Stock**\n━━━━━━━━━━━━━━━━━━━━━━\n{flag} **{country}** के लिए अभी कोई अकाउंट उपलब्ध नहीं है।",
-                [[Button.inline("🔄 Check Again", b"tgshop_accs:0"), Button.inline("⬅️ Back", b"tgshop_home")]],
+                f"📭 {flag} **{country}** के लिए अभी कोई अकाउंट उपलब्ध नहीं है।",
+                [[Button.inline("🔄 Refresh", b"tgshop_accs:0"), Button.inline("⬅️ Back", b"tgshop_home")]],
             )
 
         per_page = 6
@@ -2017,7 +2010,7 @@ async def tgshop_on_cb(event):
         for slot_no, (real_idx, _acc) in enumerate(chunk, start=page * per_page + 1):
             rows.append([
                 Button.inline(
-                    f"{flag} Slot #{slot_no} • ₹{price_str} ({code_tag})",
+                    f"{flag} Account #{slot_no} • ₹{price_str} ({code_tag})",
                     f"tgshop_buy:{real_idx}:{page}".encode(),
                 )
             ])
@@ -2036,11 +2029,10 @@ async def tgshop_on_cb(event):
         ])
 
         txt = (
-            f"🛒 **SELECT ACCOUNT SLOT**\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"{flag} **Region:** {country} • **Rate:** `₹{price_str}`\n"
-            f"📦 **Available:** `{len(stock)}` • **Page:** `{page + 1}/{max_page + 1}`\n\n"
-            f"👇 किसी भी स्लॉट पर क्लिक करके तुरंत खरीदें:"
+            f"🛒 **Buy Account** ({flag} {country})\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"💵 **Price:** `₹{price_str}` • 📦 **Stock:** `{len(stock)}`\n\n"
+            f"अकाउंट खरीदने के लिए नीचे चुनें:"
         )
         return await _tgshop_edit_or_send(event, txt, rows)
 
@@ -2060,38 +2052,37 @@ async def tgshop_on_cb(event):
                 await event.answer(f"बैलेंस कम है! Wallet: ₹{_fmt_inr(cur_bal)}, Price: ₹{_fmt_price_num(price)}", alert=True)
                 return await _tgshop_edit_or_send(
                     event,
-                    f"💳 **Low Wallet Balance**\n━━━━━━━━━━━━━━━━━━━━━━\n💰 **Your Balance:** `₹{_fmt_inr(cur_bal)}`\n💵 **Required:** `₹{_fmt_price_num(price)}`\n\nअकाउंट लेने के लिए पहले **Add Funds** से बैलेंस जोड़ें।",
+                    f"💰 **Balance:** `₹{_fmt_inr(cur_bal)}`\n💵 **Required:** `₹{_fmt_price_num(price)}`\n\nपहले **Add Funds** से बैलेंस जोड़ें।",
                     [[Button.inline("➕ Add Funds", b"tgshop_deposit"), Button.inline("⬅️ Back", f"tgshop_accs:{page}".encode())]],
                 )
             await event.answer(str(info), alert=True)
             return await _tgshop_edit_or_send(
                 event,
                 f"⚠️ {info}",
-                [[Button.inline("🔄 Refresh Slots", f"tgshop_accs:{page}".encode()), Button.inline("⬅️ Back", b"tgshop_home")]],
+                [[Button.inline("🔄 Refresh", f"tgshop_accs:{page}".encode()), Button.inline("⬅️ Back", b"tgshop_home")]],
             )
 
-        await event.answer("Order Confirmed! ✅", alert=True)
+        await event.answer("अकाउंट मिल गया! ✅", alert=True)
         item_id = purchased["item_id"]
         sess_str = purchased.get("session", "")
         dc_id = purchased.get("dc", "-")
         phone_str = purchased.get("phone", "")
         pwd_str = (purchased.get("password") or "").strip()
-        charged_str = _fmt_price_num(purchased.get("charged", price))
-        pwd_line = f"🔐 **2FA Password:** `{pwd_str}`\n" if pwd_str else ""
+        pwd_line = f"🔐 **2FA:** `{pwd_str}`\n" if pwd_str else ""
 
         success_txt = (
-            f"🎉 **ORDER DELIVERED (`#{item_id}`)**\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"📱 **Number:** `{phone_str}`\n"
-            f"🛰 **DC:** `{dc_id}` | 💳 **Paid:** `₹{charged_str}`\n"
+            f"✅ **Account Purchased (`#{item_id}`)**\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"📱 **Phone:** `{phone_str}`\n"
+            f"🌐 **DC:** `{dc_id}`\n"
             f"{pwd_line}\n"
-            f"🔑 **Session Key:**\n"
+            f"🔑 **Session:**\n"
             f"`{sess_str}`\n\n"
-            f"💡 नंबर से लॉगिन शुरू करें और कोड के लिए नीचे **Get OTP** दबाएं।"
+            f"लॉगिन के लिए OTP लेने हेतु **Get OTP** दबाएं।"
         )
         btns = [
             [Button.inline("📩 Get OTP", f"tgshop_otp:{item_id}".encode())],
-            [Button.inline("🛒 Buy Another", f"tgshop_accs:{page}".encode()), Button.inline("🏠 Main Menu", b"tgshop_home")],
+            [Button.inline("⬅️ Back", b"tgshop_home")],
         ]
 
         if cfg.get("sale_notify", True) and YOUR_TELEGRAM_ID and uid != YOUR_TELEGRAM_ID:
@@ -2099,11 +2090,7 @@ async def tgshop_on_cb(event):
                 u_tag = f"@{uname}" if uname else f"`{uid}`"
                 await seller_bot.send_message(
                     YOUR_TELEGRAM_ID,
-                    f"💸 **New Sale (`#{item_id}`)**\n"
-                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
-                    f"📱 **Phone:** `{phone_str}`\n"
-                    f"💰 **Amount:** `₹{charged_str}`\n"
-                    f"👤 **Buyer:** {u_tag} (`{uid}`)",
+                    f"💸 **Sale (`#{item_id}`)** | 📱 `{phone_str}` | ₹{_fmt_price_num(purchased.get('charged', price))} | {u_tag}",
                     parse_mode="md",
                 )
             except Exception:
@@ -2124,7 +2111,7 @@ async def tgshop_on_cb(event):
         if not target_p:
             return await event.answer("यह ऑर्डर नहीं मिला।", alert=True)
 
-        await event.answer("कोड चेक किया जा रहा है...")
+        await event.answer("OTP लाया जा रहा है...")
         res = await _fetch_latest_otp_from_session(target_p)
         if not res.get("ok"):
             return await event.answer(res.get("error", "अभी कोड नहीं आया है, कुछ सेकंड बाद फिर दबाएं।"), alert=True)
@@ -2133,27 +2120,26 @@ async def tgshop_on_cb(event):
         all_codes = res.get("all_codes") or []
         raw_msg = res.get("raw_text") or ""
         msg_time = res.get("time") or ""
-        otp_summary = f"{code_val} ({msg_time})"
-        record_purchase_otp(uid, item_id, otp_summary)
+        record_purchase_otp(uid, item_id, f"{code_val} ({msg_time})")
 
         codes_extra = ""
         if len(all_codes) > 1:
-            codes_extra = "🔢 **Other Codes:** " + ", ".join(f"`{c}`" for c in all_codes) + "\n"
-        time_line = f"🕒 **Received:** `{msg_time}`\n" if msg_time else ""
+            codes_extra = "🔢 **All Codes:** " + ", ".join(f"`{c}`" for c in all_codes) + "\n"
+        time_line = f"🕒 **Time:** `{msg_time}`\n" if msg_time else ""
 
         otp_txt = (
-            f"🔐 **LOGIN VERIFICATION CODE**\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"📱 **Number:** `{target_p.get('phone')}`\n"
-            f"🔢 **Code:** `{code_val}`\n"
+            f"📩 **Telegram Login OTP**\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"📱 **Phone:** `{target_p.get('phone')}`\n"
+            f"🔢 **OTP Code:** `{code_val}`\n"
             f"{codes_extra}{time_line}\n"
-            f"📩 **Message:**\n{raw_msg}"
+            f"📝 **Message:**\n{raw_msg}"
         )
         return await event.respond(
             otp_txt,
             buttons=[
-                [Button.inline("🔄 Get New Code", f"tgshop_otp:{item_id}".encode())],
-                [Button.inline("🧾 My Orders", b"tgshop_orders:0"), Button.inline("🏠 Main Menu", b"tgshop_home")],
+                [Button.inline("🔄 Get OTP Again", f"tgshop_otp:{item_id}".encode())],
+                [Button.inline("⬅️ Back", b"tgshop_home")],
             ],
             parse_mode="md",
         )
@@ -2161,34 +2147,20 @@ async def tgshop_on_cb(event):
     if data == "tgshop_wallet":
         u_rec = ensure_shop_user(uid, first_name=fname, username=uname)
         bal_str = _fmt_inr(u_rec.get("balance", 0.0))
-        txns = u_rec.get("txns", [])[-6:]
-        txn_lines = []
-        for t in reversed(txns):
-            d_val = float(t.get("delta", 0))
-            sign = "+" if d_val >= 0 else "-"
-            txn_lines.append(f"• `{sign}₹{_fmt_price_num(abs(d_val))}` — {t.get('note', '')} ({t.get('time', '')})")
-        hist = "\n".join(txn_lines) if txn_lines else "_कोई ट्रांज़ैक्शन हिस्ट्री नहीं है।_"
-        txt = (
-            f"💳 **WALLET OVERVIEW**\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"💰 **Available Balance:** `₹{bal_str}`\n\n"
-            f"🧾 **Recent Activity:**\n{hist}"
-        )
         return await _tgshop_edit_or_send(
             event,
-            txt,
+            f"💰 **Balance:** `₹{bal_str}`",
             [[Button.inline("➕ Add Funds", b"tgshop_deposit"), Button.inline("⬅️ Back", b"tgshop_home")]],
         )
 
     if data == "tgshop_deposit":
         SHOP_STATE[uid] = {"mode": "await_deposit_amount"}
         await event.answer()
-        txt = (
-            f"➕ **ADD WALLET FUNDS**\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"जितनी राशि (₹) वॉलेट में जोड़नी है, वह अमाउंट लिखकर भेजें (उदाहरण: `100`):"
+        return await _tgshop_edit_or_send(
+            event,
+            "➕ **Add Funds**\n━━━━━━━━━━━━━━━━━━━━\nकितना अमाउंट (₹) ऐड करना है? नंबर लिखें:",
+            [[Button.inline("❌ Cancel", b"tgshop_home")]],
         )
-        return await _tgshop_edit_or_send(event, txt, [[Button.inline("❌ Cancel", b"tgshop_home")]])
 
     if data.startswith("tgshop_orders:"):
         page = _si(data.split(":", 1)[1], 0)
@@ -2198,23 +2170,22 @@ async def tgshop_on_cb(event):
         if not purchases:
             return await _tgshop_edit_or_send(
                 event,
-                "🧾 **MY ORDERS**\n━━━━━━━━━━━━━━━━━━━━━━\nआपने अभी तक कोई अकाउंट नहीं लिया है।",
-                [[Button.inline("🛒 Buy Accounts", b"tgshop_accs:0"), Button.inline("⬅️ Back", b"tgshop_home")]],
+                "📦 अभी तक कोई ऑर्डर नहीं है।",
+                [[Button.inline("⬅️ Back", b"tgshop_home")]],
             )
         per_page = 3
         max_p = max(0, (len(purchases) - 1) // per_page)
         page = max(0, min(page, max_p))
         chunk = purchases[page * per_page:(page + 1) * per_page]
 
-        lines = [f"🧾 **MY ORDERS** (`{len(purchases)}` total)\n━━━━━━━━━━━━━━━━━━━━━━"]
+        lines = [f"📦 **My Orders** (`{len(purchases)}`)"]
         rows = []
         for idx, p in enumerate(chunk, start=page * per_page + 1):
             st_tag = " [REFUNDED]" if p.get("refunded") else ""
-            last_o = f" | Code: `{p['last_otp']}`" if p.get("last_otp") else ""
-            pwd_o = f"\n🔐 2FA: `{p['password']}`" if p.get("password") else ""
+            pwd_o = f"\n🔐 **2FA:** `{p['password']}`" if p.get("password") else ""
             lines.append(
-                f"\n**#{idx} • `{p.get('phone')}`** (`₹{_fmt_price_num(p.get('charged', 0))}`){st_tag}\n"
-                f"🆔 Order: `{p.get('item_id')}` | DC: `{p.get('dc')}`{last_o}{pwd_o}\n"
+                f"\n**#{idx} • `{p.get('phone')}`**{st_tag}\n"
+                f"🆔 Order ID: `{p.get('item_id')}` | DC: `{p.get('dc')}`{pwd_o}\n"
                 f"🔑 Session:\n`{p.get('session')}`"
             )
             rows.append([Button.inline(f"📩 Get OTP • {p.get('phone')}", f"tgshop_otp:{p.get('item_id')}".encode())])
@@ -2229,6 +2200,7 @@ async def tgshop_on_cb(event):
         rows.append([Button.inline("⬅️ Back", b"tgshop_home")])
         return await _tgshop_edit_or_send(event, "\n".join(lines), rows)
 
+    # ---- SELLER ADMIN PANEL (नया वाला) ----
     if data == "tgshop_admin":
         if uid != YOUR_TELEGRAM_ID:
             return await event.answer("Unauthorized", alert=True)
@@ -2405,8 +2377,8 @@ async def tgshop_on_cb(event):
         try:
             await seller_bot.send_message(
                 b_uid,
-                f"✅ **Funds Added (`{did}`)**\n💰 Credited: `₹{_fmt_price_num(amt)}`\n💳 Wallet Balance: `₹{_fmt_inr(new_bal)}`",
-                buttons=[[Button.inline("🛒 Buy Accounts", b"tgshop_accs:0"), Button.inline("🏠 Main Menu", b"tgshop_home")]],
+                f"✅ **Funds Added (`{did}`)**\n💰 Balance: `₹{_fmt_inr(new_bal)}`",
+                buttons=[[Button.inline("⬅️ Back", b"tgshop_home")]],
                 parse_mode="md",
             )
         except Exception:
@@ -2427,7 +2399,7 @@ async def tgshop_on_cb(event):
         save_json(DEPOSITS_FILE, deps)
         await event.answer("Deposit Rejected", alert=True)
         try:
-            await seller_bot.send_message(int(target.get("user_id", 0)), f"❌ आपका डिपॉज़िट `{did}` रिजेक्ट कर दिया गया है।", parse_mode="md")
+            await seller_bot.send_message(int(target.get("user_id", 0)), f"❌ Deposit `{did}` rejected.", parse_mode="md")
         except Exception:
             pass
         return await _tgshop_edit_or_send(event, shop_admin_text(), shop_admin_menu())
@@ -2580,7 +2552,7 @@ async def tgshop_on_msg(event):
         try:
             await seller_bot.send_message(
                 int(target_uid),
-                f"↩️ **Order Refunded (`#{order_id}`)**\n💰 Refunded: `₹{_fmt_price_num(refund_amt)}`\n💳 Wallet Balance: `₹{_fmt_inr(new_bal)}`",
+                f"↩️ **Order Refunded (`#{order_id}`)**\n💰 Balance: `₹{_fmt_inr(new_bal)}`",
                 parse_mode="md",
             )
         except Exception:
@@ -2612,17 +2584,15 @@ async def tgshop_on_msg(event):
     if mode == "await_deposit_amount":
         amt = _parse_amount(txt)
         if amt is None:
-            return await event.respond("❌ कृपया सही अमाउंट (₹) लिखें (उदाहरण: `100`)।")
+            return await event.respond("❌ सही अमाउंट (₹) लिखें।")
         did = f"DEP-{uuid.uuid4().hex[:6].upper()}"
         SHOP_STATE[uid] = {"mode": "await_deposit_proof", "dep_id": did, "amount": amt}
         cfg = get_shop_cfg()
         pay_txt = (
-            f"🧾 **Payment Invoice `{did}`**\n"
-            f"━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"💰 **Amount:** `₹{_fmt_price_num(amt)}`\n"
-            f"💳 **UPI ID:** `{cfg['upi_id']}`\n"
+            f"💳 **UPI:** `{cfg['upi_id']}`\n"
+            f"💵 **Amount:** `₹{_fmt_price_num(amt)}`\n"
             f"{cfg.get('qr_caption', '')}\n\n"
-            f"पेमेंट करने के बाद **UTR No. या Screenshot** भेजें:"
+            f"पेमेंट के बाद **UTR या Screenshot** भेजें:"
         )
         qr_file = _get_qr_file(cfg)
         if qr_file:
@@ -2655,18 +2625,16 @@ async def tgshop_on_msg(event):
         save_json(DEPOSITS_FILE, deps)
         SHOP_STATE.pop(uid, None)
         await event.respond(
-            f"⏳ **Deposit `{did}` Submitted**\nआपका प्रूफ एडमिन को भेज दिया गया है। अप्रूव होते ही बैलेंस वॉलेट में जुड़ जाएगा।",
+            f"⏳ Deposit `{did}` भेजा गया है। अप्रूव होते ही बैलेंस जुड़ जाएगा।",
             buttons=shop_home_menu(uid),
             parse_mode="md",
         )
         if YOUR_TELEGRAM_ID:
             try:
                 cap = (
-                    f"🔔 **Deposit Request `{did}`**\n"
-                    f"━━━━━━━━━━━━━━━━━━━━━━\n"
-                    f"👤 **User:** `{uid}`\n"
-                    f"💰 **Amount:** `₹{_fmt_price_num(amt)}`\n"
-                    f"🧾 **Proof:** `{proof}`"
+                    f"🔔 **Deposit `{did}`**\n"
+                    f"👤 User: `{uid}` | 💰 `₹{_fmt_price_num(amt)}`\n"
+                    f"🧾 Proof: `{proof}`"
                 )
                 btns = [[
                     Button.inline(f"✅ Approve ₹{_fmt_price_num(amt)}", f"tgsa_dep_ok:{did}".encode()),
