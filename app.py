@@ -1934,6 +1934,7 @@ def buy_single_shop_account(uid, acc_index, price):
         "password": a.get("password", ""),
         "charged": price,
         "sold_at": now_str,
+        "otp_delivered": False,
         "otp_count": 0,
         "last_otp": "",
         "refunded": False,
@@ -1949,17 +1950,52 @@ def buy_single_shop_account(uid, acc_index, price):
     return purchased_entry, new_bal
 
 
-def record_purchase_otp(uid, item_id, otp_display):
+def mark_purchase_otp_delivered(uid, item_id, otp_display):
     users_map = load_shop_users()
     u_rec = users_map.get(str(uid))
     if not u_rec:
         return
     for p in u_rec.get("purchases", []):
         if str(p.get("item_id")) == str(item_id):
+            p["otp_delivered"] = True
             p["otp_count"] = int(p.get("otp_count", 0)) + 1
             p["last_otp"] = otp_display
             break
     save_shop_users(users_map)
+
+
+def refund_purchase_to_wallet(uid, item_id):
+    users_map = load_shop_users()
+    u_rec = users_map.get(str(uid))
+    if not u_rec:
+        return None, "ऑर्डर नहीं मिला।"
+    target_p = next((p for p in u_rec.get("purchases", []) if str(p.get("item_id")) == str(item_id)), None)
+    if not target_p:
+        return None, "ऑर्डर नहीं मिला।"
+    if target_p.get("refunded"):
+        return None, "इस ऑर्डर का अमाउंट पहले ही वापस मिल चुका है।"
+    if target_p.get("otp_delivered"):
+        return None, "OTP पहले ही मिल चुका है, इसलिए रिफंड नहीं हो सकता।"
+
+    refund_amt = float(target_p.get("charged", 0.0))
+    target_p["refunded"] = True
+    save_shop_users(users_map)
+    new_bal = adjust_shop_balance(int(uid), refund_amt, note=f"No-OTP Refund #{item_id}")
+    return {"amount": refund_amt, "balance": new_bal, "order": target_p}, None
+
+
+def _order_action_buttons(order_p, back_cb):
+    item_id = order_p.get("item_id", "")
+    rows = []
+    if order_p.get("refunded"):
+        rows.append([Button.inline("↩️ Refunded", b"tgshop_noop")])
+    elif order_p.get("otp_delivered"):
+        rows.append([Button.inline("✅ OTP Already Received (1x Limit)", b"tgshop_noop")])
+    else:
+        rows.append([Button.inline("📩 Get OTP", f"tgshop_otp:{item_id}".encode())])
+        rows.append([Button.inline("💸 No OTP? Refund Amount", f"tgshop_refund_self:{item_id}".encode())])
+    rows.append([Button.inline("⬅️ Back", back_cb.encode() if isinstance(back_cb, str) else back_cb)])
+    return rows
 
 
 def shop_home_text(uid, first_name="Friend"):
@@ -2084,6 +2120,9 @@ async def tgshop_on_cb(event):
     uname = getattr(sender, "username", None) or ""
     ensure_shop_user(uid, first_name=fname, username=uname)
 
+    if data == "tgshop_noop":
+        return await event.answer("यह विकल्प अब उपलब्ध नहीं है।", alert=True)
+
     if data == "tgshop_home":
         SHOP_STATE.pop(uid, None)
         await event.answer()
@@ -2193,12 +2232,10 @@ async def tgshop_on_cb(event):
             f"{pwd_line}\n"
             f"🔑 **Session:**\n"
             f"`{sess_str}`\n\n"
-            f"लॉगिन के लिए OTP लेने हेतु **Get OTP** दबाएं।"
+            f"• OTP **1 बार** मिलेगा (जब तक न मिले तब तक **Get OTP** दबा सकते हैं)।\n"
+            f"• OTP न मिले तो **No OTP? Refund Amount** से पैसे वापस ले सकते हैं।"
         )
-        btns = [
-            [Button.inline("📩 Get OTP", f"tgshop_otp:{item_id}".encode())],
-            [Button.inline("⬅️ Back", b"tgshop_home")],
-        ]
+        btns = _order_action_buttons(purchased, "tgshop_home")
 
         if cfg.get("sale_notify", True) and YOUR_TELEGRAM_ID and uid != YOUR_TELEGRAM_ID:
             try:
@@ -2217,46 +2254,59 @@ async def tgshop_on_cb(event):
         item_id = data.split(":", 1)[1]
         users_map = load_shop_users()
         u_rec = users_map.get(str(uid), {})
-        target_p = None
-        for p in u_rec.get("purchases", []):
-            if str(p.get("item_id")) == str(item_id):
-                target_p = p
-                break
+        target_p = next((p for p in u_rec.get("purchases", []) if str(p.get("item_id")) == str(item_id)), None)
 
         if not target_p:
             return await event.answer("यह ऑर्डर नहीं मिला।", alert=True)
+        if target_p.get("refunded"):
+            return await event.answer("यह ऑर्डर रिफंड हो चुका है।", alert=True)
+        if target_p.get("otp_delivered"):
+            return await event.answer("OTP पहले ही 1 बार मिल चुका है, दोबारा नहीं मिलेगा।", alert=True)
 
         await event.answer("OTP लाया जा रहा है...")
         res = await _fetch_latest_otp_from_session(target_p)
         if not res.get("ok"):
-            return await event.answer(res.get("error", "अभी कोड नहीं आया है, कुछ सेकंड बाद फिर दबाएं।"), alert=True)
+            return await event.answer(
+                res.get("error", "अभी कोड नहीं आया है, कुछ सेकंड बाद फिर दबाएं या Refund लें।"),
+                alert=True,
+            )
 
-        code_val = res.get("code") or "N/A"
-        all_codes = res.get("all_codes") or []
-        raw_msg = res.get("raw_text") or ""
+        code_val = res.get("code")
+        if not code_val:
+            return await event.answer("मैसेज में OTP कोड नहीं मिला, कुछ सेकंड बाद फिर दबाएं।", alert=True)
+
+        phone_val = target_p.get("phone") or ""
         msg_time = res.get("time") or ""
-        record_purchase_otp(uid, item_id, f"{code_val} ({msg_time})")
-
-        codes_extra = ""
-        if len(all_codes) > 1:
-            codes_extra = "🔢 **All Codes:** " + ", ".join(f"`{c}`" for c in all_codes) + "\n"
-        time_line = f"🕒 **Time:** `{msg_time}`\n" if msg_time else ""
+        mark_purchase_otp_delivered(uid, item_id, f"{code_val} ({msg_time})")
 
         otp_txt = (
-            f"📩 **Telegram Login OTP**\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"📱 **Phone:** `{target_p.get('phone')}`\n"
-            f"🔢 **OTP Code:** `{code_val}`\n"
-            f"{codes_extra}{time_line}\n"
-            f"📝 **Message:**\n{raw_msg}"
+            f"📩 Verification Code\n\n"
+            f"📱 Phone: {phone_val}\n"
+            f"# {code_val}"
         )
         return await event.respond(
             otp_txt,
-            buttons=[
-                [Button.inline("🔄 Get OTP Again", f"tgshop_otp:{item_id}".encode())],
-                [Button.inline("⬅️ Back", b"tgshop_home")],
-            ],
-            parse_mode="md",
+            buttons=[[Button.inline("⬅️ Back", b"tgshop_home")]],
+        )
+
+    if data.startswith("tgshop_refund_self:"):
+        item_id = data.split(":", 1)[1]
+        res_ref, err_ref = refund_purchase_to_wallet(uid, item_id)
+        if err_ref:
+            return await event.answer(err_ref, alert=True)
+
+        ref_amt = _fmt_price_num(res_ref["amount"])
+        new_bal_str = _fmt_inr(res_ref["balance"])
+        ord_obj = res_ref["order"]
+        await event.answer(f"₹{ref_amt} वॉलेट में वापस जुड़ गए!", alert=True)
+        return await _tgshop_edit_or_send(
+            event,
+            f"↩️ **Amount Refunded**\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"📱 **Phone:** `{ord_obj.get('phone')}`\n"
+            f"💵 **Refunded:** `₹{ref_amt}`\n"
+            f"💰 **Your Wallet:** `₹{new_bal_str}`",
+            [[Button.inline("⬅️ Back", b"tgshop_home")]],
         )
 
     if data == "tgshop_wallet":
@@ -2335,9 +2385,10 @@ async def tgshop_on_cb(event):
             ord_no = p.get("order_no") or (8000 + idx)
             item_id = p.get("item_id", "")
             price_num = _fmt_price_num(p.get("charged", 0))
+            icon = "↩️" if p.get("refunded") else "✅"
             rows.append([
                 Button.inline(
-                    f"✅ #{ord_no} | Item {item_id} (₹{price_num})",
+                    f"{icon} #{ord_no} | Item {item_id} (₹{price_num})",
                     f"tgshop_order_detail:{item_id}:{page}".encode(),
                 )
             ])
@@ -2373,7 +2424,7 @@ async def tgshop_on_cb(event):
 
         ord_no = target_p.get("order_no") or "-"
         price_str = _fmt_price_num(target_p.get("charged", 0))
-        st_tag = " [REFUNDED]" if target_p.get("refunded") else ""
+        st_tag = " [REFUNDED]" if target_p.get("refunded") else (" [OTP USED]" if target_p.get("otp_delivered") else "")
         pwd_o = f"\n🔐 **2FA:** `{target_p['password']}`" if target_p.get("password") else ""
         detail_txt = (
             f"📦 **Order `#{ord_no}` | Item `{item_id}` (`₹{price_str}`)**{st_tag}\n"
@@ -2384,10 +2435,7 @@ async def tgshop_on_cb(event):
         return await _tgshop_edit_or_send(
             event,
             detail_txt,
-            [
-                [Button.inline("📩 Get OTP", f"tgshop_otp:{item_id}".encode())],
-                [Button.inline("⬅️ Back", f"tgshop_orders:{page}".encode())],
-            ],
+            _order_action_buttons(target_p, f"tgshop_orders:{page}"),
         )
 
     if data == "tgshop_admin":
