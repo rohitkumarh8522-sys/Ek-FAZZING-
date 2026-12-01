@@ -373,7 +373,7 @@ def format_phone(ph):
 async def _check_single_session_active(account):
     session_str = (account.get("session") or "").strip()
     if not session_str:
-        return False, "सेशन खाली है"
+        return False, "Empty session"
 
     api_id = _si(account.get("api_id"), API_ID)
     api_hash = account.get("api_hash") or API_HASH
@@ -382,20 +382,20 @@ async def _check_single_session_active(account):
         await asyncio.wait_for(client.connect(), timeout=7)
         authorized = await asyncio.wait_for(client.is_user_authorized(), timeout=7)
         if not authorized:
-            return False, "लॉगिन से हट गया है"
+            return False, "Logged out"
         return True, "Active"
     except errors.AuthKeyUnregisteredError:
-        return False, "लॉगिन से हट गया है"
+        return False, "Logged out"
     except errors.UserDeactivatedError:
-        return False, "अकाउंट डिएक्टिवेट हो गया है"
+        return False, "Account deactivated"
     except errors.UserDeactivatedBanError:
-        return False, "अकाउंट बैन हो गया है"
+        return False, "Account banned"
     except asyncio.TimeoutError:
         return True, "Timeout"
     except Exception as e:
         es = str(e).upper()
         if "AUTH_KEY_UNREGISTERED" in es or "SESSION_REVOKED" in es or "USER_DEACTIVATED" in es:
-            return False, "लॉगिन से हट गया है"
+            return False, "Logged out"
         return True, "OK"
     finally:
         try:
@@ -443,7 +443,7 @@ def _extract_codes_from_text(text):
 async def _fetch_latest_otp_from_session(account):
     session_str = (account.get("session") or "").strip()
     if not session_str:
-        return {"ok": False, "logged_out": True, "error": "सेशन नहीं मिला।"}
+        return {"ok": False, "logged_out": True, "error": "Session not found."}
 
     api_id = _si(account.get("api_id"), API_ID)
     api_hash = account.get("api_hash") or API_HASH
@@ -451,7 +451,7 @@ async def _fetch_latest_otp_from_session(account):
     try:
         await asyncio.wait_for(client.connect(), timeout=10)
         if not await asyncio.wait_for(client.is_user_authorized(), timeout=10):
-            return {"ok": False, "logged_out": True, "error": "अकाउंट लॉगिन से हट गया है।"}
+            return {"ok": False, "logged_out": True, "error": "Session is logged out."}
 
         try:
             await asyncio.wait_for(client.get_dialogs(limit=15), timeout=8)
@@ -478,7 +478,7 @@ async def _fetch_latest_otp_from_session(account):
             return {
                 "ok": False,
                 "logged_out": False,
-                "error": "अभी कोई कोड नहीं आया है, लॉगिन रिक्वेस्ट भेजकर कुछ सेकंड बाद फिर दबाएं।",
+                "error": "No OTP received yet. Request login and try again.",
             }
 
         chosen = None
@@ -504,13 +504,13 @@ async def _fetch_latest_otp_from_session(account):
             "time": msg_time,
         }
     except errors.AuthKeyUnregisteredError:
-        return {"ok": False, "logged_out": True, "error": "अकाउंट लॉगिन से हट गया है।"}
+        return {"ok": False, "logged_out": True, "error": "Session is logged out."}
     except Exception as e:
         es = str(e).upper()
         if "AUTH_KEY_UNREGISTERED" in es or "SESSION_REVOKED" in es:
-            return {"ok": False, "logged_out": True, "error": "अकाउंट लॉगिन से हट गया है।"}
+            return {"ok": False, "logged_out": True, "error": "Session is logged out."}
         logger.error(f"fetch otp error for {account.get('phone')}: {e}")
-        return {"ok": False, "logged_out": False, "error": f"कोड पढ़ते समय एरर: {str(e)[:90]}"}
+        return {"ok": False, "logged_out": False, "error": f"OTP fetch error: {str(e)[:90]}"}
     finally:
         try:
             await client.disconnect()
@@ -977,7 +977,7 @@ async def cb(event):
             if total == 0:
                 await safe_send(
                     chat_id,
-                    "📱 **ACCOUNTS PANEL**\n━━━━━━━━━━━━━━━━━━━━\n📊 **Total:** `0`\n\nअभी कोई अकाउंट सेव नहीं है।",
+                    "📱 **ACCOUNTS PANEL**\n━━━━━━━━━━━━━━━━━━━━\n📊 **Total:** `0`\n\nNo accounts saved yet.",
                     accounts_list_menu([], page=0),
                     edit_event=event,
                 )
@@ -989,7 +989,7 @@ async def cb(event):
                 f"━━━━━━━━━━━━━━━━━━━━\n"
                 f"📊 **Total Accounts:** `{total}`\n"
                 f"{removed_line}"
-                f"अकाउंट डिटेल्स और Session देखने के लिए नीचे चुनें:"
+                f"Select an account below to view details & session:"
             )
             await safe_send(chat_id, header, accounts_list_menu(accounts, page=page), edit_event=event)
             return
@@ -1005,7 +1005,7 @@ async def cb(event):
             end = start + 8
             lines = [f"👥 **BOT USERS** (`{total}` total)\n━━━━━━━━━━━━━━━━━━━━"]
             if not ulist:
-                lines.append("अभी कोई यूज़र नहीं जुड़ा है।")
+                lines.append("No users yet.")
             else:
                 for i, u in enumerate(ulist[start:end], start=start + 1):
                     uname = f"@{u['username']}" if u.get("username") else "-"
@@ -1015,7 +1015,7 @@ async def cb(event):
 
         if data.startswith("acc_sync:"):
             page = _si(data.split(":", 1)[1], 0)
-            await event.answer("लॉगिन स्टेटस चेक हो रहा है...")
+            await event.answer("Checking login status...")
             active_accounts, removed_cnt = await _sync_and_prune_logged_out_accounts()
             total = len(active_accounts)
             header = (
@@ -1023,7 +1023,7 @@ async def cb(event):
                 f"━━━━━━━━━━━━━━━━━━━━\n"
                 f"📊 **Active Accounts:** `{total}`\n"
                 f"🧹 **Removed:** `{removed_cnt}`\n\n"
-                f"अकाउंट डिटेल्स और Session देखने के लिए नीचे चुनें:"
+                f"Select an account below to view details & session:"
             )
             await safe_send(chat_id, header, accounts_list_menu(active_accounts, page=page), edit_event=event)
             return
@@ -1035,7 +1035,7 @@ async def cb(event):
             page = _si(parts[2], 0) if len(parts) > 2 else 0
             accounts = load_accounts()
             if idx < 0 or idx >= len(accounts):
-                await safe_send(chat_id, "❌ यह अकाउंट अब मौजूद नहीं है।", accounts_list_menu(accounts, page=page), edit_event=event)
+                await safe_send(chat_id, "❌ Account no longer exists.", accounts_list_menu(accounts, page=page), edit_event=event)
                 return
             acc = accounts[idx]
             serial = idx + 1
@@ -1068,7 +1068,7 @@ async def cb(event):
             page = _si(parts[2], 0) if len(parts) > 2 else 0
             accounts = load_accounts()
             if idx < 0 or idx >= len(accounts):
-                return await event.answer("अकाउंट नहीं मिला", alert=True)
+                return await event.answer("Account not found", alert=True)
             phone = accounts[idx].get("phone") or "?"
             remove_account_by_phone(phone)
             updated = load_accounts()
@@ -1088,11 +1088,11 @@ async def cb(event):
             page = _si(parts[2], 0) if len(parts) > 2 else 0
             accounts = load_accounts()
             if idx < 0 or idx >= len(accounts):
-                return await event.answer("अकाउंट नहीं मिला", alert=True)
+                return await event.answer("Account not found", alert=True)
             acc = accounts[idx]
             serial = idx + 1
             phone = acc.get("phone") or "?"
-            await event.answer("Telegram से OTP लाया जा रहा है...")
+            await event.answer("Fetching OTP from Telegram...")
 
             res = await _fetch_latest_otp_from_session(acc)
             if not res.get("ok"):
@@ -1113,8 +1113,8 @@ async def cb(event):
                     f"📱 **Account {serial}**\n"
                     f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"📞 **Phone:** `{phone}`\n"
-                    f"⚠️ **Info:** {res.get('error', 'OTP नहीं मिला')}\n\n"
-                    f"दोबारा चेक करने के लिए **Get OTP** दबाएं:"
+                    f"⚠️ **Info:** {res.get('error', 'No OTP found')}\n\n"
+                    f"Press **Get OTP** to check again:"
                 )
                 await safe_send(chat_id, err_txt, account_detail_menu(idx, page=page), edit_event=event)
                 return
@@ -1158,7 +1158,7 @@ async def cb(event):
 
         if data == "menu_reset_numbers":
             await event.answer()
-            await safe_send(chat_id, "♻️ **RESET NUMBERS**\n━━━━━━━━━━━━━━━━━━━━\nनंबर रीसेट करने का विकल्प चुनें:", reset_numbers_menu(), edit_event=event)
+            await safe_send(chat_id, "♻️ **RESET NUMBERS**\n━━━━━━━━━━━━━━━━━━━━\nChoose a reset option:", reset_numbers_menu(), edit_event=event)
             return
         if data == "rn_noop":
             return await event.answer()
@@ -1180,7 +1180,7 @@ async def cb(event):
             await event.answer()
             await safe_send(
                 chat_id,
-                "📞 **Reset Specific Number**\n━━━━━━━━━━━━━━━━━━━━\nफोन नंबर भेजें (उदाहरण: `+919876543210`):",
+                "📞 **Reset Specific Number**\n━━━━━━━━━━━━━━━━━━━━\nSend phone number (e.g. `+919876543210`):",
                 [[Button.inline("❌ Cancel", b"rn_cancel_specific")], [Button.inline("⬅️ Back", b"menu_reset_numbers")]],
                 edit_event=event,
             )
@@ -1228,7 +1228,7 @@ async def cb(event):
             await event.answer()
             await safe_send(
                 chat_id,
-                f"🔐 **AUTO 2FA PASSWORD**\n━━━━━━━━━━━━━━━━━━━━\nCurrent: `{cur}`\nनया पासवर्ड भेजें:",
+                f"🔐 **AUTO 2FA PASSWORD**\n━━━━━━━━━━━━━━━━━━━━\nCurrent: `{cur}`\nSend new password:",
                 [[Button.inline("🗑 Clear", b"autopass_clear"), Button.inline("⬅️ Home", b"menu_home")]],
                 edit_event=event,
             )
@@ -1248,7 +1248,7 @@ async def cb(event):
             await event.answer("Send messages")
             await safe_send(
                 chat_id,
-                "✍️ Welcome मैसेज एक-एक करके भेजें।",
+                "✍️ Send welcome messages one by one.",
                 [[Button.inline("⏹ Stop & Save", b"wl_stop")], [Button.inline("⬅️ Home", b"menu_home")]],
                 edit_event=event,
             )
@@ -1274,7 +1274,7 @@ async def cb(event):
             await event.answer()
             await safe_send(
                 chat_id,
-                f"Current: `{welcome_config.get('button_text','')}`\nनया बटन टेक्स्ट भेजें।",
+                f"Current: `{welcome_config.get('button_text','')}`\nSend new button text:",
                 [[Button.inline("⬅️ Home", b"menu_home")]],
                 edit_event=event,
             )
@@ -1283,7 +1283,7 @@ async def cb(event):
             await event.answer()
             await safe_send(
                 chat_id,
-                f"Current: `{welcome_config.get('button_url','')}`\nनया URL भेजें।",
+                f"Current: `{welcome_config.get('button_url','')}`\nSend new URL:",
                 [[Button.inline("⬅️ Home", b"menu_home")]],
                 edit_event=event,
             )
@@ -1308,7 +1308,7 @@ async def cb(event):
 
         elif data == "menu_broadcast":
             await event.answer()
-            await safe_send(chat_id, "📢 **AUTO BROADCAST PANEL**\n━━━━━━━━━━━━━━━━━━━━\nकैटेगरी चुनें:", broadcast_menu(), edit_event=event)
+            await safe_send(chat_id, "📢 **AUTO BROADCAST PANEL**\n━━━━━━━━━━━━━━━━━━━━\nChoose target:", broadcast_menu(), edit_event=event)
         elif data == "bc_nonlogged":
             await event.answer()
             await safe_send(
@@ -1322,17 +1322,17 @@ async def cb(event):
             await event.answer("Send")
             await safe_send(
                 chat_id,
-                "📥 Text / Photo / Video भेजें।",
+                "📥 Send Text / Photo / Video.",
                 [[Button.inline("▶️ Start Loop", b"bcnl_start")], [Button.inline("❌ Cancel", b"bcnl_cancel")]],
                 edit_event=event,
             )
         elif data == "bcnl_send_now":
             msgs = broadcast_config.get("nonlogged", [])
             if not msgs:
-                return await event.answer("Queue खाली है", alert=True)
-            await event.answer("अभी भेजा जा रहा है...")
+                return await event.answer("Queue is empty", alert=True)
+            await event.answer("Sending now...")
             asyncio.create_task(run_broadcast(msgs, target="nonlogged"))
-            await safe_send(chat_id, "🚀 Non-Logged मैसेज भेजना शुरू हो गया है।", bc_nonlogged_menu(), edit_event=event)
+            await safe_send(chat_id, "🚀 Non-Logged broadcast started.", bc_nonlogged_menu(), edit_event=event)
         elif data == "bcnl_start":
             STATE["bc_nonlogged_capture"] = False
             if not broadcast_config.get("nonlogged"):
@@ -1373,17 +1373,17 @@ async def cb(event):
             await event.answer("Send")
             await safe_send(
                 chat_id,
-                "📥 Text / Photo / Video भेजें।",
+                "📥 Send Text / Photo / Video.",
                 [[Button.inline("▶️ Start Loop", b"bclg_start")], [Button.inline("❌ Cancel", b"bclg_cancel")]],
                 edit_event=event,
             )
         elif data == "bclg_send_now":
             msgs = broadcast_config.get("logged", [])
             if not msgs:
-                return await event.answer("Queue खाली है", alert=True)
-            await event.answer("अभी भेजा जा रहा है...")
+                return await event.answer("Queue is empty", alert=True)
+            await event.answer("Sending now...")
             asyncio.create_task(run_broadcast(msgs, target="logged"))
-            await safe_send(chat_id, "🚀 Logged मैसेज भेजना शुरू हो गया है।", bc_logged_menu(), edit_event=event)
+            await safe_send(chat_id, "🚀 Logged broadcast started.", bc_logged_menu(), edit_event=event)
         elif data == "bclg_start":
             STATE["bc_logged_capture"] = False
             if not broadcast_config.get("logged"):
@@ -1425,7 +1425,7 @@ async def cb(event):
             await event.answer()
             await safe_send(
                 chat_id,
-                "✏️ नया share message भेजें (`{bot}` का इस्तेमाल कर सकते हैं):",
+                "✏️ Send new share message (`{bot}` supported):",
                 [[Button.inline("⬅️ Back", b"menu_share")]],
                 edit_event=event,
             )
@@ -1447,7 +1447,7 @@ async def cb(event):
             await event.answer()
             await safe_send(
                 chat_id,
-                f"⏱ **TIMER INTERVAL**\n━━━━━━━━━━━━━━━━━━━━\nCurrent: `{timer_value}s`\nनया समय (सेकंड में, कम से कम 5) भेजें:",
+                f"⏱ **TIMER INTERVAL**\n━━━━━━━━━━━━━━━━━━━━\nCurrent: `{timer_value}s`\nSend new interval in seconds (min 5):",
                 [[Button.inline("⬅️ Home", b"menu_home")]],
                 edit_event=event,
             )
@@ -1677,7 +1677,7 @@ async def bot_main():
     _main_bot_loop = asyncio.get_running_loop()
 
     if not BOT_TOKEN or not YOUR_TELEGRAM_ID:
-        logger.error("BOT_TOKEN या OWNER_ID सेट नहीं है!")
+        logger.error("BOT_TOKEN or OWNER_ID is missing!")
         return
 
     while True:
@@ -1686,7 +1686,7 @@ async def bot_main():
             break
         except errors.FloodWaitError as fw:
             wait_s = int(getattr(fw, "seconds", 30)) + 3
-            logger.warning(f"FloodWait {wait_s}s आया है, {wait_s}s बाद अपने आप शुरू होगा...")
+            logger.warning(f"FloodWait {wait_s}s, retrying...")
             await asyncio.sleep(wait_s)
         except Exception as e:
             logger.error(f"bot.start error: {e}")
@@ -1724,6 +1724,7 @@ DEFAULT_SHOP_CFG = {
 }
 
 SHOP_STATE = {}
+_shop_panels = {}  # uid -> {"panel_msg_id": int, "media_msg_ids": list[int]}
 seller_bot = TelegramClient(f"/tmp/sellerbot_{uuid.uuid4().hex[:8]}.session", API_ID, API_HASH)
 
 
@@ -1894,10 +1895,10 @@ def buy_single_shop_account(uid, acc_index, price):
     global captured_accounts
     accs = load_accounts()
     if acc_index < 0 or acc_index >= len(accs):
-        return None, "यह अकाउंट अब उपलब्ध नहीं है।"
+        return None, "Account is no longer available."
     a = accs[acc_index]
     if a.get("sold") or a.get("needs_relogin") or not (a.get("session") or "").strip():
-        return None, "यह अकाउंट पहले ही बिक चुका है या उपलब्ध नहीं है।"
+        return None, "Account is already sold or unavailable."
 
     users_map = load_shop_users()
     u_info = users_map.get(str(uid))
@@ -1968,14 +1969,14 @@ def refund_purchase_to_wallet(uid, item_id):
     users_map = load_shop_users()
     u_rec = users_map.get(str(uid))
     if not u_rec:
-        return None, "ऑर्डर नहीं मिला।"
+        return None, "Order not found."
     target_p = next((p for p in u_rec.get("purchases", []) if str(p.get("item_id")) == str(item_id)), None)
     if not target_p:
-        return None, "ऑर्डर नहीं मिला।"
+        return None, "Order not found."
     if target_p.get("refunded"):
-        return None, "इस ऑर्डर का अमाउंट पहले ही वापस मिल चुका है।"
+        return None, "This order has already been refunded."
     if target_p.get("otp_delivered"):
-        return None, "OTP पहले ही मिल चुका है, इसलिए रिफंड नहीं हो सकता।"
+        return None, "OTP was already received, refund is not available."
 
     refund_amt = float(target_p.get("charged", 0.0))
     target_p["refunded"] = True
@@ -2078,19 +2079,91 @@ def shop_admin_menu():
     ]
 
 
+async def _cleanup_shop_media(uid, extra_msg_id=None):
+    st = _shop_panels.setdefault(uid, {"panel_msg_id": None, "media_msg_ids": []})
+    ids = list(st.get("media_msg_ids") or [])
+    if extra_msg_id and extra_msg_id not in ids:
+        ids.append(extra_msg_id)
+    for mid in ids:
+        try:
+            await seller_bot.delete_messages(uid, [mid])
+        except Exception:
+            pass
+    st["media_msg_ids"] = []
+
+
 async def _tgshop_edit_or_send(event, text, buttons, file=None):
+    uid = event.sender_id
+    st = _shop_panels.setdefault(uid, {"panel_msg_id": None, "media_msg_ids": []})
+    ev_msg_id = getattr(getattr(event, "message", None), "id", None)
+
     if file:
+        # Delete the previous text panel so photo+caption+buttons stay together cleanly
+        old_panel = st.get("panel_msg_id")
+        if old_panel and old_panel != ev_msg_id:
+            try:
+                await seller_bot.delete_messages(uid, [old_panel])
+            except Exception:
+                pass
         try:
             await event.delete()
         except Exception:
             pass
-        return await event.respond(text, file=file, buttons=buttons, parse_mode="md")
+        sent = await event.respond(text, file=file, buttons=buttons, parse_mode="md")
+        st["media_msg_ids"] = [sent.id] if sent else []
+        st["panel_msg_id"] = None
+        return sent
+
+    # Moving to a text screen: remove any leftover QR/media message first
+    await _cleanup_shop_media(uid, extra_msg_id=ev_msg_id if getattr(getattr(event, "message", None), "photo", None) else None)
+
+    if getattr(getattr(event, "message", None), "photo", None):
+        try:
+            await event.delete()
+        except Exception:
+            pass
+        sent = await event.respond(text, buttons=buttons, parse_mode="md")
+        st["panel_msg_id"] = sent.id if sent else None
+        return sent
+
     try:
-        await event.edit(text, buttons=buttons, parse_mode="md")
+        edited = await event.edit(text, buttons=buttons, parse_mode="md")
+        if ev_msg_id:
+            st["panel_msg_id"] = ev_msg_id
+        return edited
     except errors.MessageNotModifiedError:
-        pass
+        if ev_msg_id:
+            st["panel_msg_id"] = ev_msg_id
+        return None
     except Exception:
-        await event.respond(text, buttons=buttons, parse_mode="md")
+        sent = await event.respond(text, buttons=buttons, parse_mode="md")
+        st["panel_msg_id"] = sent.id if sent else None
+        return sent
+
+
+async def _send_shop_panel(uid, text, buttons, file=None):
+    st = _shop_panels.setdefault(uid, {"panel_msg_id": None, "media_msg_ids": []})
+    if file:
+        await _cleanup_shop_media(uid)
+        if st.get("panel_msg_id"):
+            try:
+                await seller_bot.delete_messages(uid, [st["panel_msg_id"]])
+            except Exception:
+                pass
+            st["panel_msg_id"] = None
+        sent = await seller_bot.send_file(uid, file=file, caption=text, buttons=buttons, parse_mode="md")
+        st["media_msg_ids"] = [sent.id] if sent else []
+        return sent
+
+    await _cleanup_shop_media(uid)
+    if st.get("panel_msg_id"):
+        try:
+            await seller_bot.delete_messages(uid, [st["panel_msg_id"]])
+        except Exception:
+            pass
+    sent = await seller_bot.send_message(uid, text, buttons=buttons, parse_mode="md")
+    st["panel_msg_id"] = sent.id if sent else None
+    return sent
 
 
 @seller_bot.on(events.NewMessage(pattern="/start"))
@@ -2101,14 +2174,14 @@ async def tgshop_on_start(event):
     fname = getattr(sender, "first_name", None) or "Friend"
     uname = getattr(sender, "username", None) or ""
     ensure_shop_user(uid, first_name=fname, username=uname)
-    await event.respond(shop_home_text(uid, first_name=fname), buttons=shop_home_menu(uid), parse_mode="md")
+    await _send_shop_panel(uid, shop_home_text(uid, first_name=fname), shop_home_menu(uid))
 
 
 @seller_bot.on(events.NewMessage(pattern="/seller"))
 async def tgshop_on_seller_cmd(event):
     if event.sender_id == YOUR_TELEGRAM_ID:
         SHOP_STATE.pop(event.sender_id, None)
-        await event.respond(shop_admin_text(), buttons=shop_admin_menu(), parse_mode="md")
+        await _send_shop_panel(event.sender_id, shop_admin_text(), shop_admin_menu())
 
 
 @seller_bot.on(events.CallbackQuery())
@@ -2121,7 +2194,7 @@ async def tgshop_on_cb(event):
     ensure_shop_user(uid, first_name=fname, username=uname)
 
     if data == "tgshop_noop":
-        return await event.answer("यह विकल्प अब उपलब्ध नहीं है।", alert=True)
+        return await event.answer("This option is no longer available.", alert=True)
 
     if data == "tgshop_home":
         SHOP_STATE.pop(uid, None)
@@ -2136,7 +2209,7 @@ async def tgshop_on_cb(event):
         if not cfg.get("store_open", True) and uid != YOUR_TELEGRAM_ID:
             return await _tgshop_edit_or_send(
                 event,
-                "🔴 स्टोर अभी बंद है। कृपया बाद में कोशिश करें।",
+                "🔴 Store is currently closed. Please try again later.",
                 [[Button.inline("⬅️ Back", b"tgshop_home")]],
             )
 
@@ -2150,7 +2223,7 @@ async def tgshop_on_cb(event):
         if not stock:
             return await _tgshop_edit_or_send(
                 event,
-                f"📭 {flag} **{country}** के लिए अभी कोई अकाउंट उपलब्ध नहीं है।",
+                f"📭 No accounts available for {flag} **{country}** right now.",
                 [[Button.inline("🔄 Refresh", b"tgshop_accs:0"), Button.inline("⬅️ Back", b"tgshop_home")]],
             )
 
@@ -2185,7 +2258,7 @@ async def tgshop_on_cb(event):
             f"🛒 **Buy Account** ({flag} {country})\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
             f"💵 **Price:** `₹{price_str}`\n\n"
-            f"अकाउंट खरीदने के लिए नीचे चुनें:"
+            f"Select an account below to buy:"
         )
         return await _tgshop_edit_or_send(event, txt, rows)
 
@@ -2195,17 +2268,17 @@ async def tgshop_on_cb(event):
         page = _si(page_s, 0)
         cfg = get_shop_cfg()
         if not cfg.get("store_open", True) and uid != YOUR_TELEGRAM_ID:
-            return await event.answer("स्टोर अभी बंद है।", alert=True)
+            return await event.answer("Store is currently closed.", alert=True)
 
         price = _effective_price(cfg)
         purchased, info = buy_single_shop_account(uid, real_idx, price)
         if not purchased:
             if str(info).startswith("INSUFFICIENT_BALANCE:"):
                 cur_bal = str(info).split(":", 1)[1]
-                await event.answer(f"बैलेंस कम है! Wallet: ₹{_fmt_inr(cur_bal)}, Price: ₹{_fmt_price_num(price)}", alert=True)
+                await event.answer(f"Insufficient balance! Wallet: ₹{_fmt_inr(cur_bal)}, Price: ₹{_fmt_price_num(price)}", alert=True)
                 return await _tgshop_edit_or_send(
                     event,
-                    f"💰 **Your Wallet:** `₹{_fmt_inr(cur_bal)}`\n💵 **Required:** `₹{_fmt_price_num(price)}`\n\nपहले **+ Deposit** से बैलेंस जोड़ें।",
+                    f"💰 **Your Wallet:** `₹{_fmt_inr(cur_bal)}`\n💵 **Required:** `₹{_fmt_price_num(price)}`\n\nPlease add funds via **+ Deposit** first.",
                     [[Button.inline("➕ Deposit", b"tgshop_deposit"), Button.inline("⬅️ Back", f"tgshop_accs:{page}".encode())]],
                 )
             await event.answer(str(info), alert=True)
@@ -2215,7 +2288,7 @@ async def tgshop_on_cb(event):
                 [[Button.inline("🔄 Refresh", f"tgshop_accs:{page}".encode()), Button.inline("⬅️ Back", b"tgshop_home")]],
             )
 
-        await event.answer("अकाउंट मिल गया! ✅", alert=True)
+        await event.answer("Account delivered! ✅", alert=True)
         item_id = purchased["item_id"]
         order_no = purchased.get("order_no", "")
         sess_str = purchased.get("session", "")
@@ -2232,8 +2305,8 @@ async def tgshop_on_cb(event):
             f"{pwd_line}\n"
             f"🔑 **Session:**\n"
             f"`{sess_str}`\n\n"
-            f"• OTP **1 बार** मिलेगा (जब तक न मिले तब तक **Get OTP** दबा सकते हैं)।\n"
-            f"• OTP न मिले तो **No OTP? Refund Amount** से पैसे वापस ले सकते हैं।"
+            f"• OTP is available **1 time** (you can press **Get OTP** until received).\n"
+            f"• If no OTP arrives, tap **No OTP? Refund Amount** to get refunded."
         )
         btns = _order_action_buttons(purchased, "tgshop_home")
 
@@ -2257,23 +2330,23 @@ async def tgshop_on_cb(event):
         target_p = next((p for p in u_rec.get("purchases", []) if str(p.get("item_id")) == str(item_id)), None)
 
         if not target_p:
-            return await event.answer("यह ऑर्डर नहीं मिला।", alert=True)
+            return await event.answer("Order not found.", alert=True)
         if target_p.get("refunded"):
-            return await event.answer("यह ऑर्डर रिफंड हो चुका है।", alert=True)
+            return await event.answer("This order has been refunded.", alert=True)
         if target_p.get("otp_delivered"):
-            return await event.answer("OTP पहले ही 1 बार मिल चुका है, दोबारा नहीं मिलेगा।", alert=True)
+            return await event.answer("OTP was already delivered once.", alert=True)
 
-        await event.answer("OTP लाया जा रहा है...")
+        await event.answer("Fetching OTP...")
         res = await _fetch_latest_otp_from_session(target_p)
         if not res.get("ok"):
             return await event.answer(
-                res.get("error", "अभी कोड नहीं आया है, कुछ सेकंड बाद फिर दबाएं या Refund लें।"),
+                res.get("error", "No OTP yet. Try again or use Refund."),
                 alert=True,
             )
 
         code_val = res.get("code")
         if not code_val:
-            return await event.answer("मैसेज में OTP कोड नहीं मिला, कुछ सेकंड बाद फिर दबाएं।", alert=True)
+            return await event.answer("No OTP code found in message. Try again.", alert=True)
 
         phone_val = target_p.get("phone") or ""
         msg_time = res.get("time") or ""
@@ -2298,7 +2371,7 @@ async def tgshop_on_cb(event):
         ref_amt = _fmt_price_num(res_ref["amount"])
         new_bal_str = _fmt_inr(res_ref["balance"])
         ord_obj = res_ref["order"]
-        await event.answer(f"₹{ref_amt} वॉलेट में वापस जुड़ गए!", alert=True)
+        await event.answer(f"₹{ref_amt} refunded to your wallet!", alert=True)
         return await _tgshop_edit_or_send(
             event,
             f"↩️ **Amount Refunded**\n"
@@ -2323,33 +2396,9 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "➕ **Deposit**\n━━━━━━━━━━━━━━━━━━━━\nकितना अमाउंट (₹) ऐड करना है? नंबर लिखें:",
-            [[Button.inline("❌ Cancel", b"tgshop_home")]],
+            "➕ **Deposit**\n━━━━━━━━━━━━━━━━━━━━\nEnter the amount (₹) you want to deposit:",
+            [[Button.inline("⬅️ Back", b"tgshop_home")]],
         )
-
-    if data == "tgshop_dep_continue":
-        st = SHOP_STATE.get(uid) or {}
-        if st.get("mode") != "await_deposit_continue":
-            return await event.answer("कृपया पहले अमाउंट लिखें।", alert=True)
-        amt = float(st.get("amount", 0))
-        did = st.get("dep_id") or f"DEP-{uuid.uuid4().hex[:6].upper()}"
-        SHOP_STATE[uid] = {"mode": "await_deposit_proof", "dep_id": did, "amount": amt}
-        cfg = get_shop_cfg()
-        await event.answer()
-        pay_txt = (
-            f"💳 **UPI:** `{cfg['upi_id']}`\n"
-            f"💵 **Amount:** `₹{_fmt_price_num(amt)}`\n"
-            f"{cfg.get('qr_caption', '')}\n\n"
-            f"पेमेंट करने के बाद नीचे **Upload Screenshot** दबाएं या सीधे स्क्रीनशॉट भेजें:"
-        )
-        qr_btns = [
-            [Button.inline("📤 Upload Screenshot", b"tgshop_dep_upload_prompt")],
-            [Button.inline("⬅️ Back", b"tgshop_home")],
-        ]
-        qr_file = _get_qr_file(cfg)
-        if qr_file:
-            return await _tgshop_edit_or_send(event, pay_txt, qr_btns, file=qr_file)
-        return await _tgshop_edit_or_send(event, pay_txt, qr_btns)
 
     if data == "tgshop_dep_upload_prompt":
         st = SHOP_STATE.get(uid) or {}
@@ -2359,7 +2408,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            f"📤 **Upload Screenshot (`{did}`)**\n━━━━━━━━━━━━━━━━━━━━\n💵 **Amount:** `₹{_fmt_price_num(amt)}`\n\nअब पेमेंट का **Screenshot** भेजें:",
+            f"📤 **Upload Screenshot (`{did}`)**\n━━━━━━━━━━━━━━━━━━━━\n💵 **Amount:** `₹{_fmt_price_num(amt)}`\n\nSend your payment **Screenshot** now:",
             [[Button.inline("⬅️ Back", b"tgshop_home")]],
         )
 
@@ -2371,7 +2420,7 @@ async def tgshop_on_cb(event):
         if not purchases:
             return await _tgshop_edit_or_send(
                 event,
-                "📦 **Order History**\n\nअभी तक कोई अकाउंट नहीं खरीदा गया है।",
+                "📦 **Order History**\n\nNo accounts purchased yet.",
                 [[Button.inline("⬅️ Back", b"tgshop_home")]],
             )
 
@@ -2404,7 +2453,7 @@ async def tgshop_on_cb(event):
 
         return await _tgshop_edit_or_send(
             event,
-            "📦 **Order History**\n\nSelect an order to refetch account details:",
+            "📦 **Order History**\n\nSelect an order to view details:",
             rows,
         )
 
@@ -2418,7 +2467,7 @@ async def tgshop_on_cb(event):
         if not target_p:
             return await _tgshop_edit_or_send(
                 event,
-                "⚠️ यह ऑर्डर नहीं मिला।",
+                "⚠️ Order not found.",
                 [[Button.inline("⬅️ Back", f"tgshop_orders:{page}".encode())]],
             )
 
@@ -2452,7 +2501,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "🏷 **SET BASE ACCOUNT PRICE**\n━━━━━━━━━━━━━━━━━━━━━━\nनया प्राइस (₹) लिखकर भेजें (उदाहरण: `22.1` या `45`):",
+            "🏷 **SET BASE ACCOUNT PRICE**\n━━━━━━━━━━━━━━━━━━━━━━\nEnter new price in ₹ (e.g. `22.1` or `45`):",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2463,7 +2512,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "🎁 **SET DISCOUNT PERCENTAGE**\n━━━━━━━━━━━━━━━━━━━━━━\nडिस्काउंट % लिखें (ऑफ़र हटाने के लिए `0` भेजें, उदाहरण: `10`):",
+            "🎁 **SET DISCOUNT PERCENTAGE**\n━━━━━━━━━━━━━━━━━━━━━━\nEnter discount % (`0` to disable, e.g. `10`):",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2474,7 +2523,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "💳 **SET UPI ID**\n━━━━━━━━━━━━━━━━━━━━━━\nनई UPI ID लिखकर भेजें:",
+            "💳 **SET UPI ID**\n━━━━━━━━━━━━━━━━━━━━━━\nEnter new UPI ID:",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2486,7 +2535,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            f"💬 **SET SUPPORT HANDLE**\n━━━━━━━━━━━━━━━━━━━━━━\nCurrent: `@{_clean_support_target(cfg.get('support_username', ''))}`\n\nनया यूज़रनेम या लिंक भेजें:",
+            f"💬 **SET SUPPORT HANDLE**\n━━━━━━━━━━━━━━━━━━━━━━\nCurrent: `@{_clean_support_target(cfg.get('support_username', ''))}`\n\nEnter new username or link:",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2515,7 +2564,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "🖼 **UPLOAD PAYMENT QR**\n━━━━━━━━━━━━━━━━━━━━━━\nQR कोड की फोटो या इमेज फ़ाइल भेजें:",
+            "🖼 **UPLOAD PAYMENT QR**\n━━━━━━━━━━━━━━━━━━━━━━\nSend the QR code image:",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2532,7 +2581,7 @@ async def tgshop_on_cb(event):
                     os.remove(p)
             except Exception:
                 pass
-        await event.answer("QR हटा दिया गया", alert=True)
+        await event.answer("QR deleted", alert=True)
         return await _tgshop_edit_or_send(event, shop_admin_text(), shop_admin_menu())
 
     if data == "tgsa_addbal":
@@ -2542,7 +2591,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "💰 **ADJUST USER BALANCE**\n━━━━━━━━━━━━━━━━━━━━━━\n`<User_ID> <Amount>` भेजें (जोड़ने के लिए `100`, घटाने के लिए `-50`):",
+            "💰 **ADJUST USER BALANCE**\n━━━━━━━━━━━━━━━━━━━━━━\nSend `<User_ID> <Amount>` (`100` to add, `-50` to deduct):",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2553,7 +2602,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "🔎 **USER INSPECTOR**\n━━━━━━━━━━━━━━━━━━━━━━\nयूज़र का **User ID** भेजें:",
+            "🔎 **USER INSPECTOR**\n━━━━━━━━━━━━━━━━━━━━━━\nSend target **User ID**:",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2564,7 +2613,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "↩️ **REFUND ORDER**\n━━━━━━━━━━━━━━━━━━━━━━\n`<User_ID> <Order_ID>` भेजें (ऑर्डर अमाउंट वॉलेट में वापस जुड़ जाएगा):",
+            "↩️ **REFUND ORDER**\n━━━━━━━━━━━━━━━━━━━━━━\nSend `<User_ID> <Order_ID>`:",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2575,7 +2624,7 @@ async def tgshop_on_cb(event):
         await event.answer()
         return await _tgshop_edit_or_send(
             event,
-            "📣 **BROADCAST TO BUYERS**\n━━━━━━━━━━━━━━━━━━━━━━\nसभी यूज़र्स को भेजने वाला मैसेज लिखें:",
+            "📣 **BROADCAST TO BUYERS**\n━━━━━━━━━━━━━━━━━━━━━━\nEnter broadcast message:",
             [[Button.inline("⬅️ Back", b"tgshop_admin")]],
         )
 
@@ -2585,7 +2634,7 @@ async def tgshop_on_cb(event):
         deps = [d for d in load_json(DEPOSITS_FILE, []) if d.get("status") == "pending"]
         await event.answer()
         if not deps:
-            return await _tgshop_edit_or_send(event, "✅ कोई Pending Deposit नहीं है।", shop_admin_menu())
+            return await _tgshop_edit_or_send(event, "✅ No pending deposits.", shop_admin_menu())
         rows = []
         for d in deps[:8]:
             rows.append([
@@ -2602,7 +2651,7 @@ async def tgshop_on_cb(event):
         deps = load_json(DEPOSITS_FILE, [])
         target = next((d for d in deps if d.get("id") == did), None)
         if not target or target.get("status") != "pending":
-            return await event.answer("यह डिपॉज़िट पहले ही प्रोसेस हो चुका है।", alert=True)
+            return await event.answer("Deposit already processed.", alert=True)
         amt = float(target.get("amount", 0))
         b_uid = int(target.get("user_id", 0))
         new_bal = adjust_shop_balance(b_uid, amt, note=f"Deposit {did}")
@@ -2629,7 +2678,7 @@ async def tgshop_on_cb(event):
         deps = load_json(DEPOSITS_FILE, [])
         target = next((d for d in deps if d.get("id") == did), None)
         if not target:
-            return await event.answer("डिपॉज़िट नहीं मिला।", alert=True)
+            return await event.answer("Deposit not found.", alert=True)
         for d in deps:
             if d.get("id") == did:
                 d["status"] = "rejected"
@@ -2657,129 +2706,125 @@ async def tgshop_on_msg(event):
     if uid == YOUR_TELEGRAM_ID and mode == "set_price":
         val = _parse_amount(txt)
         if val is None:
-            return await event.respond("❌ सही प्राइस लिखें (उदाहरण: `22.1` या `45`)।")
+            return await event.respond("❌ Enter a valid price (e.g. `22.1` or `45`).")
         cfg = get_shop_cfg()
         cfg["account_price"] = val
         save_shop_cfg(cfg)
         SHOP_STATE.pop(uid, None)
-        return await event.respond(f"✅ Base Price अपडेट हो गया: `₹{_fmt_price_num(val)}`", buttons=shop_admin_menu(), parse_mode="md")
+        return await _send_shop_panel(uid, f"✅ Base price updated: `₹{_fmt_price_num(val)}`", shop_admin_menu())
 
     if uid == YOUR_TELEGRAM_ID and mode == "set_disc":
         val = _parse_amount(txt) if txt.strip() != "0" else 0.0
         if val is None or val < 0 or val >= 95:
-            return await event.respond("❌ `0` से `94` के बीच सही डिस्काउंट % लिखें।")
+            return await event.respond("❌ Enter a valid discount % between `0` and `94`.")
         cfg = get_shop_cfg()
         cfg["discount_pct"] = float(val)
         save_shop_cfg(cfg)
         SHOP_STATE.pop(uid, None)
-        return await event.respond(
-            f"✅ Discount अपडेट हो गया: `{_fmt_price_num(val)}%` (Active Rate: `₹{_fmt_price_num(_effective_price(cfg))}`)",
-            buttons=shop_admin_menu(),
-            parse_mode="md",
+        return await _send_shop_panel(
+            uid,
+            f"✅ Discount updated: `{_fmt_price_num(val)}%` (Active Rate: `₹{_fmt_price_num(_effective_price(cfg))}`)",
+            shop_admin_menu(),
         )
 
     if uid == YOUR_TELEGRAM_ID and mode == "set_upi":
         if not txt:
-            return await event.respond("❌ सही UPI ID लिखें।")
+            return await event.respond("❌ Enter a valid UPI ID.")
         cfg = get_shop_cfg()
         cfg["upi_id"] = txt
         save_shop_cfg(cfg)
         SHOP_STATE.pop(uid, None)
-        return await event.respond(f"✅ UPI ID सेट हो गई: `{txt}`", buttons=shop_admin_menu(), parse_mode="md")
+        return await _send_shop_panel(uid, f"✅ UPI ID updated: `{txt}`", shop_admin_menu())
 
     if uid == YOUR_TELEGRAM_ID and mode == "set_support":
         cleaned = _clean_support_target(txt)
         if not cleaned:
-            return await event.respond("❌ सही Support यूज़रनेम लिखें।")
+            return await event.respond("❌ Enter a valid support username.")
         cfg = get_shop_cfg()
         cfg["support_username"] = cleaned
         save_shop_cfg(cfg)
         SHOP_STATE.pop(uid, None)
-        return await event.respond(f"✅ Support Handle अपडेट हो गया: `@{cleaned}`", buttons=shop_admin_menu(), parse_mode="md")
+        return await _send_shop_panel(uid, f"✅ Support updated: `@{cleaned}`", shop_admin_menu())
 
     if uid == YOUR_TELEGRAM_ID and mode == "set_qr":
         has_media = bool(event.message and (event.message.photo or event.message.document))
         if not has_media:
-            return await event.respond("❌ कृपया QR कोड की फोटो भेजें।")
+            return await event.respond("❌ Please send a QR code image.")
         try:
             saved_path = await event.download_media(file=SHOP_QR_PATH)
             final_path = saved_path if (saved_path and os.path.exists(saved_path)) else SHOP_QR_PATH
             if not os.path.exists(final_path) or os.path.getsize(final_path) == 0:
-                return await event.respond("❌ QR फोटो डाउनलोड नहीं हो सकी, दोबारा भेजें।")
+                return await event.respond("❌ Failed to save QR image, try again.")
             cfg = get_shop_cfg()
             cfg["qr_path"] = final_path
             cfg["qr_file_id"] = ""
             save_shop_cfg(cfg)
             SHOP_STATE.pop(uid, None)
-            return await event.respond(
-                "✅ QR कोड सेव हो गया! अब अमाउंट डालने के बाद **Deposit** में यूज़र्स को दिखेगा।",
-                buttons=shop_admin_menu(),
-                parse_mode="md",
+            return await _send_shop_panel(
+                uid,
+                "✅ QR code saved! Users will see it directly after entering deposit amount.",
+                shop_admin_menu(),
             )
         except Exception as e:
             logger.error(f"set_qr error: {e}")
-            return await event.respond(f"❌ QR सेव करते समय एरर: `{str(e)[:80]}`", parse_mode="md")
+            return await event.respond(f"❌ Error saving QR: `{str(e)[:80]}`", parse_mode="md")
 
     if uid == YOUR_TELEGRAM_ID and mode == "admin_addbal":
         parts = txt.split()
         if len(parts) < 2:
-            return await event.respond("❌ `<User_ID> <Amount>` फॉर्मेट में लिखें।")
+            return await event.respond("❌ Use format `<User_ID> <Amount>`.")
         target_uid = _si(parts[0], 0)
         try:
             delta_val = float(parts[1])
         except Exception:
-            return await event.respond("❌ सही अमाउंट लिखें।")
+            return await event.respond("❌ Enter a valid amount.")
         if not target_uid:
-            return await event.respond("❌ सही User ID लिखें।")
+            return await event.respond("❌ Enter a valid User ID.")
         new_bal = adjust_shop_balance(target_uid, delta_val, note="Admin Adjust")
         if new_bal is None:
-            return await event.respond("❌ बैलेंस 0 से कम नहीं हो सकता।")
+            return await event.respond("❌ Balance cannot be negative.")
         SHOP_STATE.pop(uid, None)
-        return await event.respond(
-            f"✅ User `{target_uid}` का नया बैलेंस: `₹{_fmt_inr(new_bal)}`",
-            buttons=shop_admin_menu(),
-            parse_mode="md",
-        )
+        return await _send_shop_panel(uid, f"✅ User `{target_uid}` new balance: `₹{_fmt_inr(new_bal)}`", shop_admin_menu())
 
     if uid == YOUR_TELEGRAM_ID and mode == "admin_user_lookup":
         target_uid = _si(txt, 0)
         if not target_uid:
-            return await event.respond("❌ सही अंकों वाली User ID भेजें।")
+            return await event.respond("❌ Send a numeric User ID.")
         users_map = load_shop_users()
         u_info = users_map.get(str(target_uid))
         SHOP_STATE.pop(uid, None)
         if not u_info:
-            return await event.respond(f"❌ User `{target_uid}` का रिकॉर्ड नहीं मिला।", buttons=shop_admin_menu(), parse_mode="md")
+            return await _send_shop_panel(uid, f"❌ User `{target_uid}` not found.", shop_admin_menu())
         bal = _fmt_inr(u_info.get("balance", 0.0))
         purchases = u_info.get("purchases", [])
         recent_ids = ", ".join(f"`{p.get('item_id')}`" for p in purchases[-4:]) or "-"
         uname_str = f"@{u_info['username']}" if u_info.get("username") else "-"
-        return await event.respond(
+        return await _send_shop_panel(
+            uid,
             f"🔎 **USER PROFILE**\n"
             f"━━━━━━━━━━━━━━━━━━━━━━\n"
             f"🆔 **ID:** `{target_uid}`\n"
             f"👤 **Name:** {u_info.get('name', 'User')} ({uname_str})\n"
             f"💰 **Balance:** `₹{bal}`\n"
             f"🛍 **Orders:** `{len(purchases)}` | **Recent:** {recent_ids}",
-            buttons=shop_admin_menu(),
-            parse_mode="md",
+            shop_admin_menu(),
         )
 
     if uid == YOUR_TELEGRAM_ID and mode == "admin_refund_order":
         parts = txt.split()
         if len(parts) < 2:
-            return await event.respond("❌ `<User_ID> <Order_ID>` फॉर्मेट में लिखें।")
+            return await event.respond("❌ Use format `<User_ID> <Order_ID>`.")
         target_uid = str(_si(parts[0], 0))
         order_id = parts[1].strip()
         users_map = load_shop_users()
         u_rec = users_map.get(target_uid)
         if not u_rec:
-            return await event.respond("❌ यूज़र नहीं मिला।", buttons=shop_admin_menu(), parse_mode="md")
+            return await _send_shop_panel(uid, "❌ User not found.", shop_admin_menu())
         target_order = next((p for p in u_rec.get("purchases", []) if str(p.get("item_id")) == order_id), None)
         if not target_order:
-            return await event.respond("❌ यह Order ID नहीं मिला।", buttons=shop_admin_menu(), parse_mode="md")
+            return await _send_shop_panel(uid, "❌ Order ID not found.", shop_admin_menu())
         if target_order.get("refunded"):
-            return await event.respond("⚠️ इस ऑर्डर का रिफंड पहले ही हो चुका है।", buttons=shop_admin_menu(), parse_mode="md")
+            return await _send_shop_panel(uid, "⚠️ Order is already refunded.", shop_admin_menu())
 
         refund_amt = float(target_order.get("charged", 0.0))
         target_order["refunded"] = True
@@ -2794,10 +2839,10 @@ async def tgshop_on_msg(event):
             )
         except Exception:
             pass
-        return await event.respond(
-            f"✅ Order `#{order_id}` का `₹{_fmt_price_num(refund_amt)}` रिफंड हो गया। नया बैलेंस: `₹{_fmt_inr(new_bal)}`",
-            buttons=shop_admin_menu(),
-            parse_mode="md",
+        return await _send_shop_panel(
+            uid,
+            f"✅ Refunded `₹{_fmt_price_num(refund_amt)}` for order `#{order_id}`. New balance: `₹{_fmt_inr(new_bal)}`",
+            shop_admin_menu(),
         )
 
     if uid == YOUR_TELEGRAM_ID and mode == "admin_broadcast":
@@ -2812,26 +2857,31 @@ async def tgshop_on_msg(event):
                 await asyncio.sleep(0.15)
             except Exception:
                 fail_cnt += 1
-        return await event.respond(
+        return await _send_shop_panel(
+            uid,
             f"📣 **Broadcast Complete**\n✅ Sent: `{sent_cnt}` | ❌ Failed: `{fail_cnt}`",
-            buttons=shop_admin_menu(),
-            parse_mode="md",
+            shop_admin_menu(),
         )
 
     if mode == "await_deposit_amount":
         amt = _parse_amount(txt)
         if amt is None:
-            return await event.respond("❌ सही अमाउंट (₹) लिखें।")
+            return await event.respond("❌ Please enter a valid amount (₹).")
         did = f"DEP-{uuid.uuid4().hex[:6].upper()}"
-        SHOP_STATE[uid] = {"mode": "await_deposit_continue", "dep_id": did, "amount": amt}
-        return await event.respond(
-            f"💵 **Deposit Amount:** `₹{_fmt_price_num(amt)}`\n\nआगे बढ़ने के लिए **Continue** दबाएं:",
-            buttons=[
-                [Button.inline("➡️ Continue", b"tgshop_dep_continue")],
-                [Button.inline("❌ Cancel", b"tgshop_home")],
-            ],
-            parse_mode="md",
+        SHOP_STATE[uid] = {"mode": "await_deposit_proof", "dep_id": did, "amount": amt}
+        cfg = get_shop_cfg()
+        pay_txt = (
+            f"💳 **UPI:** `{cfg['upi_id']}`\n"
+            f"💵 **Amount:** `₹{_fmt_price_num(amt)}`\n"
+            f"{cfg.get('qr_caption', '')}\n\n"
+            f"Tap **Upload Screenshot** below or send the screenshot directly:"
         )
+        qr_btns = [
+            [Button.inline("📤 Upload Screenshot", b"tgshop_dep_upload_prompt")],
+            [Button.inline("⬅️ Back", b"tgshop_home")],
+        ]
+        qr_file = _get_qr_file(cfg)
+        return await _send_shop_panel(uid, pay_txt, qr_btns, file=qr_file)
 
     if mode in ("await_deposit_proof", "await_deposit_continue"):
         did = st.get("dep_id") or f"DEP-{uuid.uuid4().hex[:6].upper()}"
@@ -2849,10 +2899,10 @@ async def tgshop_on_msg(event):
         })
         save_json(DEPOSITS_FILE, deps)
         SHOP_STATE.pop(uid, None)
-        await event.respond(
-            f"⏳ Deposit `{did}` भेजा गया है। अप्रूव होते ही बैलेंस जुड़ जाएगा।",
-            buttons=shop_home_menu(uid),
-            parse_mode="md",
+        await _send_shop_panel(
+            uid,
+            f"⏳ Deposit `{did}` submitted. Balance will be added once approved.",
+            shop_home_menu(uid),
         )
         if YOUR_TELEGRAM_ID:
             try:
